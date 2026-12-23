@@ -1105,6 +1105,11 @@ await test('3D Builds: real uploads, live parts, lighting, steps, stress, downlo
   assert.equal(series.length, 202)
   assert.equal(+series[101].split(',')[1], .25)
   await click('[data-mode="build"]')
+  const frame = n => run(`$('#progress').value = ${n}; $('#progress').dispatchEvent(new Event('input')); return $('canvas').toDataURL().length`)
+  const empty = await frame(0), partial = await frame(25), full = await frame(100)
+  assert.notEqual(empty, full)
+  assert.notEqual(partial, full)
+  assert.notEqual(partial, empty)
   await click('#next')
   assert.match(await run(`return $('#caption').textContent`), /Step 2 of 2.*Cap/)
   await click('#bill'); await click('#stl')
@@ -1258,6 +1263,11 @@ await test('3D Builds: sourced machine checks, stock, repeatable tolerance trial
     assert.match(await check([110,50,100], board), normal ? /exceeds box/ : /fit unknown/)
     if (normal) assert.match(await check([110,80,100], board), /fits upright|rotate to XZY/)
   }
+  parts.length = 0
+  publish()
+  await p.waitForFrame(`document.querySelector('#pick').options.length === 0`)
+  await run(`$('[data-mode="build"]').click()`)
+  assert.ok(await run(`return !$('#workshop').hidden && !$('#workshop').closest('aside').hidden && $('#build').hidden && $('#workshop').textContent.includes('of 4096')`))
   await p.close()
 })
 
@@ -1296,6 +1306,28 @@ await test('3D Builds: preserve scene units on first import and compare decimal 
     })()`)
     assert.match(line, x > .1 ? /exceeds box/ : /fits upright/)
   }
+  for (const [start, end, limit] of [[10,10.1,.1],[10,10.100001,.1],[1e8,1e8 + 10,9]]) {
+    const text = triangle(.1).replace('vertex 0 0 0', 'vertex ' + start + ' 0 0')
+      .replace('vertex 0.1 0 0', 'vertex ' + end + ' 0 0').replace('vertex 0 0.1 0', 'vertex ' + start + ' 0.1 1')
+    const line = await p.frame(`(() => {
+      const part = mesh(new TextEncoder().encode(${JSON.stringify(text)}).buffer, 1)
+      return checkMachine({name:'Shop',source:'Profile',volume:[${limit},.1,1]}, [part]).join(' ')
+    })()`)
+    assert.match(line, end === 10.1 ? /fits upright/ : /exceeds box/)
+  }
+  const displaced = 'v 100000000 0 0\nv 100000010 0 0\nv 100000000 1 0\nf 1 2 3'
+  assert.equal(await p.frame(`importMesh(new File([${JSON.stringify(displaced)}], 'large.obj')).then(async ([p]) => mesh(await p.blob.arrayBuffer(), 1).size[0])`), 10)
+  await p.frame(`document.querySelector('#parts').click()`)
+  const snapshot = () => p.frame(`document.querySelector('canvas').toDataURL()`)
+  const stable = await snapshot()
+  saved.parts[0].offset = [100,0,0]
+  saved.parts[0].name = 'Updated'
+  file('scale/project/model.json', JSON.stringify(saved))
+  canvi(['publish', join(tmp, 'scale'), '--id', id])
+  await p.waitForFrame(`document.querySelector('#pick option')?.textContent === 'Updated'`)
+  await p.frame(`document.querySelector('#parts').click()`)
+  await p.frame(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`)
+  assert.ok(await snapshot() === stable, 'unknown manifest fields must not move a part')
   await p.close()
 })
 
@@ -1339,6 +1371,9 @@ await test('3D Builds: import compressed 3MF components and OBJ, export in mm, r
   })()`)
   await send(xml.replace('component objectid="1"', 'component objectid="2"'))
   await p.waitForFrame(`!document.querySelector('#error').hidden && !document.querySelector('#add').disabled`)
+  assert.match(canvi(['log', id]), /^v1\s/)
+  await send(xml.replace('<item objectid="1"/>', '<item objectid="1" printable="false"/>'), false)
+  await p.waitForFrame(`!document.querySelector('#add').disabled && document.querySelector('#error').textContent.includes('nonprintable')`)
   assert.match(canvi(['log', id]), /^v1\s/)
   const placements = n => xml.replace('<item objectid="1"/>', '').replace(/<component [^>]+\/>/, '<component objectid="1"/>'.repeat(n))
   await send(placements(49), false)
@@ -1409,6 +1444,19 @@ await test('Data: filter, sort, chart and export imported rows across versions',
   await guest.waitForFrame(`document.querySelectorAll('tbody tr').length === 2 && document.querySelector('#replace').hidden`)
   assert.deepEqual(p.logs.filter(l => l.includes('EXCEPTION')), [])
   await guest.close(); await p.close()
+  const q = await browser.open(url + '/a/' + id)
+  await q.waitForFrame(`document.querySelectorAll('tbody tr').length === 2`)
+  await q.frame(`(() => {
+    const d = new DataTransfer(), input = document.querySelector('#file')
+    d.items.add(new File(['[["Sample"],[1000000000000000],[0.01],[-1000000000000000]]'], 'sample.json'))
+    input.files = d.files; input.dispatchEvent(new Event('change'))
+  })()`)
+  await q.waitForFrame(`document.querySelectorAll('tbody tr').length === 3`)
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await q.frame(`document.querySelector('#stats strong').textContent`), '0.0033333')
+    await q.frame(`document.querySelector('th button').click()`)
+  }
+  await q.close()
 })
 
 await test('whiteboard: shapes are documents; drawn by an agent, moved by a person', async () => {

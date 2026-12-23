@@ -92,8 +92,15 @@
       }))
       return $('#stats').replaceChildren(stat('Unique', counts.size), stat('Blank', matches.length - values.length))
     }
-    let min = Infinity, max = -Infinity, mean = 0
-    for (const v of values) { min = Math.min(min, +v); max = Math.max(max, +v); mean += +v / values.length }
+    // Neumaier summation retains low-order terms when large values cancel.
+    let min = Infinity, max = -Infinity, sum = 0, correction = 0
+    for (const v of values) {
+      const x = +v, next = sum + x
+      min = Math.min(min, x); max = Math.max(max, x)
+      correction += Math.abs(sum) >= Math.abs(x) ? (sum - next) + x : (x - next) + sum
+      sum = next
+    }
+    const mean = (sum + correction) / values.length
     $('#stats').replaceChildren(stat('Mean', fmt(mean)), stat('Values', values.length), stat('Blank', matches.length - values.length))
     const bins = Array(min === max ? 1 : 24).fill(0)
     for (const v of values) bins[min === max ? 0 : Math.min(23, Math.floor((+v - min) / (max - min) * 24))]++
@@ -200,8 +207,18 @@
   try {
     const r = await fetch(path)
     if (r.ok) {
-      check(+r.headers.get('Content-Length') <= limit, 'Use a file under 8 MiB.')
-      show(parse(await decode(await r.blob())))
+      const reader = r.body.getReader(), chunks = []
+      let size = 0
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        if ((size += value.length) > limit) {
+          await reader.cancel()
+          throw Error('Use a file under 8 MiB.')
+        }
+        chunks.push(value)
+      }
+      show(parse(await decode(new Blob(chunks))))
     }
     else check(r.status === 404, 'Could not load the table. Reload to try again.')
   } finally { $('#import').hidden = $('#replace').hidden = !can }

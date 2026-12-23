@@ -64,7 +64,9 @@ An editor can import STL, OBJ or core 3MF in the browser. Select the units
 of STL and OBJ before import. One OBJ becomes one part. Use planar convex
 faces with up to 64 corners. A 3MF package may use stored or deflated ZIP
 entries, one local model, build transforms and local components. Each mesh
-placement becomes a part. Imports normalize OBJ and 3MF to binary STL.
+placement becomes a part. Remove nonprintable build items before import.
+Imports normalize OBJ and 3MF to STL, using ASCII to retain precision
+when a large offset would distort single-precision coordinates.
 3MF export writes assembled geometry in mm. It omits the setting, colors,
 instructions, slicer options and textures. STEP attachments are downloads
 only. The browser limits OBJ and 3MF to 160,000 triangles per file, ZIPs to

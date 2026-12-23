@@ -12,24 +12,37 @@
   }
   const coordinate = x => {
     check(Math.abs(x) <= 1e9, 'A vertex is outside the supported coordinate range.')
-    return Math.fround(x)
+    return x
   }
   const cross = (a, b) => a.map((_, i) => a[(i+1)%3] * b[(i+2)%3] - a[(i+2)%3] * b[(i+1)%3])
   const sub = (a, b) => a.map((x, i) => x - b[i])
   const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
   function stl(name, vertices, faces) {
     check(faces.length && faces.length <= maxFaces)
-    const data = new DataView(new ArrayBuffer(84 + faces.length * 50))
+    // Binary STL uses single precision. A large placement offset can
+    // otherwise erase small features before the machine check sees them.
+    const lo = [Infinity, Infinity, Infinity], hi = lo.map(x => -x)
+    for (const point of vertices) point.forEach((x, d) => {
+      lo[d] = Math.min(lo[d], x)
+      hi[d] = Math.max(hi[d], x)
+    })
+    const exact = vertices.some(pt => pt.some((x, d) => Math.abs(x - Math.fround(x)) > (hi[d] - lo[d]) * 1e-7))
+    const lines = [], data = new DataView(new ArrayBuffer(84 + faces.length * 50))
     data.setUint32(80, faces.length, true)
     faces.forEach(([i, j, k], n) => {
       const a = vertices[i], b = vertices[j], c = vertices[k]
       check(a && b && c)
       const normal = cross(sub(b, a), sub(c, a)), length = Math.hypot(...normal)
       check(length > 0 && Number.isFinite(length), 'A triangle has no area.')
+      if (exact) {
+        lines.push('facet normal 0 0 0 outer loop vertex ' + a.join(' ') + ' vertex ' + b.join(' ') + ' vertex ' + c.join(' ') + ' endloop endfacet')
+        return
+      }
       const row = [...normal.map(x => x / length), ...a, ...b, ...c]
       row.forEach((x, d) => data.setFloat32(84 + n * 50 + d * 4, x, true))
     })
-    return { name, blob: new Blob([data], { type: 'model/stl' }) }
+    const bytes = exact ? ['solid part\n', lines.join('\n'), '\nendsolid part'] : [data]
+    return { name, blob: new Blob(bytes, { type: 'model/stl' }) }
   }
 
   function obj(text, name) {
@@ -206,7 +219,10 @@
     check(build.childElementCount <= 48)
     const items = children(build, 'item')
     check(items.length === build.childElementCount)
-    for (const item of items) visit(item, [scale,0,0, 0,scale,0, 0,0,scale, 0,0,0], 0)
+    for (const item of items) {
+      check(['1', 'true'].includes(item.getAttribute('printable') ?? 'true'), 'Remove nonprintable items before importing 3MF.')
+      visit(item, [scale,0,0, 0,scale,0, 0,0,scale, 0,0,0], 0)
+    }
     check(output.length)
     return output
   }

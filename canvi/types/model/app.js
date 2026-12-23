@@ -39,13 +39,14 @@
     const visible = [], progress = +$('progress').value / 100
     parts.forEach((p, i) => {
       if ((edit && (hidden.has(i) || solo && selected !== i)) || (test && i !== selected) || (build && (active?.part != null ? active.part !== i : active?.assembly != null && i > active.assembly))) return
+      if (build && active?.assembly === i && !progress) return
       const lift = edit && exploded ? (i - (parts.length - 1) / 2) * camera.span / parts.length : 0
       const fraction = build && active?.assembly === i ? progress - Math.ceil(progress) + 1 : edit ? +$('section').value / 100 : 1
       const cut = fraction >= 1 ? Infinity : p.lo[2] + p.size[2] * fraction
       const color = edit && p === focus ? [250, 127, 71] : edit && !panel.hidden && i === selected ? [108, 179, 247] : $('colors').checked ? p.rgb : [230, 222, 205]
-      visible.push({ ...p, index: i, lift, cut, color, beam: test && stress(p) })
+      visible.push({ v: p.v, along: p.along, index: i, lift, cut, color, beam: test && stress(p) })
     })
-    if (trying) for (const p of setting) visible.push({ ...p, v: p.person ? person(p, +$('time').value / 1000, model.unit === 'm' ? 1000 : 1) : p.v, index: -1, lift: 0, cut: Infinity, color: p.rgb, offset: p.path && offset(p) })
+    if (trying) for (const p of setting) visible.push({ v: p.person ? person(p, +$('time').value / 1000, model.unit === 'm' ? 1000 : 1) : p.v, index: -1, lift: 0, cut: Infinity, color: p.rgb, offset: p.path && offset(p) })
     try {
       pick = render(canvas, visible, camera, { cache, colors: $('colors').checked, grid: !trying && $('grid').checked, try: trying, lit: trying && lit, power: +$('power').value / 100, source: parts.find(p => p.light)?.center })
     } catch (e) { pick = null; status(e.message) }
@@ -121,11 +122,17 @@
     cache = mode === 'try' && setting.some(p => p.path) ? {} : null
     $('more').disabled = !parts.length
     $('estimate').hidden = mode !== 'estimate'
-    for (const b of modes) { b.ariaPressed = b.dataset.mode === mode; b.disabled = b.dataset.mode === 'build' ? !steps.length : !parts.length && b.dataset.mode !== 'edit' }
+    const hasReport = !!$('workshop').querySelector(':not(summary)')
+    const hasGuide = steps.length || hasReport || model.supplies.length || model.tools?.length
+    for (const b of modes) {
+      b.ariaPressed = b.dataset.mode === mode
+      b.disabled = b.dataset.mode === 'build' ? !hasGuide : !parts.length && b.dataset.mode !== 'edit'
+    }
     for (const f of document.querySelectorAll('footer')) f.hidden = f.id !== mode
     panel.hidden = mode === 'try' || mode === 'edit'
     $('constraints').hidden = !can
-    $('workshop').hidden = mode !== 'build' || !$('workshop').querySelector(':not(summary)')
+    $('workshop').hidden = mode !== 'build' || !hasReport
+    $('build').hidden = mode !== 'build' || !steps.length
     $('properties').hidden = !parts.length
     $('package').hidden = !parts.length
     $('empty').hidden = !!parts.length || mode === 'build'
@@ -137,7 +144,7 @@
     $('save').hidden = $('material').readOnly = $('step').readOnly = !can || mode !== 'edit'
     active = null
     reset()
-    if (mode === 'build') seek(100)
+    if (mode === 'build' && steps.length) seek(100)
   }
   for (const b of modes) b.onclick = () => show(b.dataset.mode)
   $('parts').onclick = () => { panel.hidden = !panel.hidden; draw() }

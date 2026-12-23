@@ -5,7 +5,7 @@ function mesh(bytes, scale, axis) {
   const invalid = () => { throw Error('Invalid STL. Choose a binary or ASCII STL with finite triangles.') }
   let v
   if (n && 84 + 50 * n === bytes.byteLength) {
-    v = new Float32Array(n * 9)
+    v = new Float64Array(n * 9)
     for (let i = 0; i < n; i++) for (let j = 0; j < 9; j++) v[i * 9 + j] = data.getFloat32(96 + i * 50 + j * 4, true)
   } else {
     const text = new TextDecoder().decode(bytes).trim(), points = []
@@ -21,7 +21,7 @@ function mesh(bytes, scale, axis) {
       for (let j = 0; j < 3; j++) { expect('vertex'); points.push(+word(), +word(), +word()) }
       expect('endloop'); expect('endfacet')
     }
-    v = new Float32Array(points)
+    v = new Float64Array(points)
   }
   const lo = [Infinity, Infinity, Infinity], hi = lo.map(x => -x)
   for (let i = 0; i < v.length; i++) {
