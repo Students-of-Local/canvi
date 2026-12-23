@@ -1592,6 +1592,51 @@ await test('Do: repeat a seeded simulation, compare trials and verify numerical 
   await physics.close()
 })
 
+await test('Do: compare four pivot edges, release, restore trials and export torque sweeps', async () => {
+  const p = await startDo('stability')
+  await p.waitForFrame(`typeof stability === 'function' && $('verdict').textContent.includes('pulls it back')`)
+  const sample = { width: 200, depth: 200, height: 240, rise: 100, x: 0, y: 0, mass: 2, push: 200, friction: .25 }
+  assert.ok(await p.frame(`stability(${JSON.stringify(sample)}).every(e => e.angle === 45 && e.lean(45).torque === 0 &&
+    e.lean(0).torque === 1.962 && e.tipN === 9.81 && e.slideN === 4.905)`))
+  for (const bad of [{ x: 100 }, { mass: 0 }, { rise: 241 }, { push: -1 }, { friction: -1 }]) {
+    assert.equal(await p.frame(`!stability(${JSON.stringify({ ...sample, ...bad })})`), true)
+  }
+  // Gravitational potential lost from rest equals kinetic energy at contact.
+  for (const initial of [15, 60]) {
+    const [angle, ratio] = await p.frame(`(() => {
+      const edge = stability(${JSON.stringify(sample)})[0], last = edge.release(${initial}, 70).at(-1)
+      const drop = edge.lean(${initial}).elevation - edge.lean(last.degrees).elevation
+      return [last.degrees, (70**2 + 100**2 + 100**2) * last.speed**2 / (2 * 9810 * drop)]
+    })()`)
+    assert.equal(angle, initial === 15 ? 0 : 90)
+    assert.ok(Math.abs(ratio - 1) < 1e-4)
+  }
+  assert.match(await p.frame(`$('first').textContent`), /Back at 23.63°/)
+  await p.frame(`$('keep').click(); $('tip').click()`)
+  assert.equal(await p.frame(`$('verdict').textContent`), 'At balance')
+  await p.frame(`$('lean').value = 42; $('lean').dispatchEvent(new Event('input')); $('release').click()`)
+  await p.waitForFrame(`$('time').textContent.includes('Contact') && $('angle').textContent === '90°'`)
+  await p.frame(`$('y').value = 100; $('y').dispatchEvent(new Event('input', {bubbles:true}))`)
+  assert.ok(await p.frame(`$('keep').disabled && $('sweep').disabled && !$('pushResult').textContent`))
+  await p.frame(`$('y').value = -10; $('friction').value = .05; $('settings').dispatchEvent(new Event('input')); $('keep').click()`)
+  assert.match(await p.frame(`$('first').textContent`), /Front at 23.63°/)
+  assert.match(await p.frame(`$('pushResult').textContent`), /^Slides first/)
+  assert.match(await p.frame(`$('trials').textContent`), /10\.88° vs baseline/)
+  await p.frame(`$('trials').lastElementChild.querySelector('button').click()`)
+  assert.equal(await p.frame(`$('y').valueAsNumber`), 10)
+  const dir = join(tmp, 'stability')
+  mkdirSync(dir); await p.downloads(dir)
+  await p.frame(`$('sweep').click()`)
+  await until('stability CSV', async () => existsSync(join(dir, 'stability.csv')))
+  const csv = readFileSync(join(dir, 'stability.csv'), 'utf8').split('\n')
+  assert.equal(csv.length, 1 + 3 * 4 * 91)
+  assert.match(csv[1], /^1,120,90,200,1.2,80,0,10,60,160,0.45,Back,/)
+  assert.ok(Math.abs(+csv[1].split(',').at(-1) - 1.2 * 9.81 * .035) < 1e-10)
+  assert.ok(+csv[91].split(',').at(-1) < 0)
+  assert.match(csv.at(-1), /^current,.*Left,.*90,/)
+  await p.close()
+})
+
 await test('Do: decode a recorded animation and a trimmed, color-inverted video export', async () => {
   const motion = await startDo('animation')
   await motion.waitForFrame(`!!document.getElementById('record')`)

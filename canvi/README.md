@@ -35,7 +35,9 @@ as text. The page runs inside the existing sandbox. New starters request no
 capabilities. Anyone with edit access can publish scripts for other viewers.
 
 Cellular lab saves a JSON experiment locally and recomputes saved trials on
-import. Mechanics exports time samples. Math lab uses numerical estimates for
+import. Mechanics exports time samples. Stability lab compares four tipping
+directions, checks a separate horizontal push for sliding and exports the
+inputs and restoring moments for each trial. Math lab uses numerical estimates for
 smooth functions. The media starters record a canvas in real time, without
 sound. Recording requires a browser with canvas capture and MediaRecorder.
 Clip input, edits and experiment results stay in that browser session unless

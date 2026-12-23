@@ -396,6 +396,7 @@ function startDo(title) {
     ['blank', 'Blank page', 'Write HTML, CSS and JavaScript'],
     ['cells', 'Cellular lab', 'Plan a simulation and compare runs'],
     ['mechanics', 'Mechanics', 'Test a physical model against a prediction'],
+    ['stability', 'Stability lab', 'Tilt an object and compare tipping with sliding'],
     ['research', 'Research', 'Map evidence and compare trials'],
     ['math', 'Math lab', 'Graph a function and calculate its integral'],
     ['animation', 'Motion studio', 'Animate a scene and record a loop'],

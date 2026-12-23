@@ -65,6 +65,19 @@ result. The Mechanics starter's script with id `physics` defines
 It returns samples and an independent period check. Review any script before
 running it outside the sandbox.
 
+Stability lab has a pure `stability({width, depth, height, mass, rise, x, y,
+push, friction})` function. Use mm, kg and a static friction coefficient.
+Supply the actual rectangular contact footprint. Give the center height as
+`rise`, offsets from the base center toward the right and back as `x` and
+`y`, and the height of a horizontal push as `push`. Each edge reports its
+critical angle in degrees, thresholds in N and a `lean(degrees)` function
+for the signed restoring moment in N·m. Call `release(degrees, radiusMM)`
+for the motion from rest to first contact in seconds, degrees and rad/s.
+Use the radius of gyration about a parallel axis through the center of mass.
+Compare against a measured balance
+point. The model assumes a rigid body, level floor and fixed pivot during
+lean. The upright push test separately checks if sliding comes first.
+
 For a Research page, a person can select a local JSON file or you can publish
 `evidence.json` alongside index.html. Use a query and a results array of
 records with title, source_url, snippet, content_hash, retrieved_at, version
