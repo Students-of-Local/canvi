@@ -1,17 +1,59 @@
-# Every change to main is built for the three kinds of machine and published as
-# the release install.sh downloads from.
-name: release
+name: Canvi
 on:
+  pull_request:
   push:
     branches: [main]
+
 permissions:
-  contents: write
-concurrency: release
+  contents: read
+
 jobs:
+  test:
+    name: Canvi tests
+    outputs:
+      current: ${{ steps.main.outputs.current }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: canvi
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: canvi/go.mod
+          cache: false
+      - run: go build -o canvi . && go test ./...
+      - run: node test/e2e.mjs
+        env:
+          CHROME: google-chrome
+      - name: Check main
+        id: main
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then echo "current=true" >> "$GITHUB_OUTPUT"; fi
+
   release:
+    needs: test
+    if: github.event_name == 'push' && needs.test.outputs.current == 'true'
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      queue: max
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: canvi/go.mod
@@ -26,5 +68,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest canvi-linux-amd64 canvi-linux-arm64 canvi-darwin-arm64 --target "$GITHUB_SHA" --title "Latest build" --notes "Built from $GITHUB_SHA. install.sh downloads these."
+          tag="build-$GITHUB_SHA"
+          if release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>&1); then
+            jq -e --arg sha "$GITHUB_SHA" '
+              .target_commitish == $sha and .draft == false and .prerelease == false and
+              ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | sort) ==
+                ["canvi-darwin-arm64","canvi-linux-amd64","canvi-linux-arm64"]
+            ' <<< "$release" >/dev/null || { echo "Check the existing release target and files." >&2; exit 1; }
+            exit 0
+          elif [[ "$release" != *"(HTTP 404)" ]]; then
+            echo "Could not check the existing release." >&2
+            exit 1
+          fi
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          [[ "$head" == "$GITHUB_SHA" ]] || exit 0
+          gh release create "$tag" canvi-linux-amd64 canvi-linux-arm64 canvi-darwin-arm64 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Canvi ${GITHUB_SHA:0:8}" --notes "Built from $GITHUB_SHA."
