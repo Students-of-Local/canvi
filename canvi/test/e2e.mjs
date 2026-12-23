@@ -1181,7 +1181,7 @@ await test('3D Builds: real uploads, live parts, lighting, steps, stress, downlo
 
 await test('3D Builds: edit by hand, preserve source files and reject stale placement edits', async () => {
   const id = idOf(canvi(['new', 'model', '--title', 'Manual placement']))
-  const parts = [{ name: 'Bracket', file: 'bracket.stl' }, { name: 'Mount', file: 'mount.stl' }]
+  const parts = [{ name: 'Bracket', file: 'bracket.stl', pcb: { trace: .2, gap: .2, drill: .3, normal: 'Z' } }, { name: 'Mount', file: 'mount.stl' }]
   const stl = 'solid bracket\nfacet normal 0 0 1 outer loop vertex 0 0 0 vertex 10 0 0 vertex 0 4 2 endloop endfacet\nendsolid bracket\n'
   const publish = data => {
     file('hand/project/model.json', JSON.stringify(data))
@@ -1224,7 +1224,7 @@ await test('3D Builds: edit by hand, preserve source files and reject stale plac
   await click('#done')
   await p.waitForFrame(`document.querySelector('#hand').hidden && !document.querySelector('#manual').disabled`)
   const pose = { moveMM: [2, -3, 4], rotateDeg: [90, 90, 0] }
-  assert.deepEqual(data().parts, [{ ...parts[0], placement: pose }, parts[1]])
+  assert.deepEqual(data().parts, [{ ...parts[0], pcb: { ...parts[0].pcb, normal: 'Y' }, placement: pose }, parts[1]])
   assert.equal(canvi(['get', id, 'project/bracket.stl']), stl)
   await p.close()
   p = await browser.open(url + '/a/' + id)
@@ -1257,6 +1257,10 @@ await test('3D Builds: edit by hand, preserve source files and reject stale plac
   await click('#more'); await click('[data-mode="stress"]')
   assert.match(await run(`return $('#result').textContent`), /Span 10 mm along X/)
   await click('[data-mode="edit"]'); await click('#parts'); await click('#manual')
+  await click('#origin'); await click('#done')
+  await p.waitForFrame(`document.querySelector('#hand').hidden && !document.querySelector('#manual').disabled`)
+  assert.deepEqual(data().parts, parts)
+  await click('#manual')
   await enter([1, 2, 3, 4, 5, 6])
   publish({ parts: [{ ...parts[0], material: 'New material' }, parts[1]] })
   await p.waitForFrame(`document.querySelector('#error').textContent.includes('Changes elsewhere')`)
@@ -1266,7 +1270,7 @@ await test('3D Builds: edit by hand, preserve source files and reject stale plac
   await click('#cancel')
   await p.waitForFrame(`document.querySelector('#material').value === 'New material'`)
   assert.equal(data().parts[0].placement, undefined)
-  assert.match(canvi(['log', id]), /^v4\s/)
+  assert.match(canvi(['log', id]), /^v5\s/)
   assert.deepEqual(p.logs.filter(l => l.includes('EXCEPTION')), [])
   await p.close()
 })
@@ -1599,6 +1603,12 @@ await test('3D Builds: preserve scene units on first import and compare decimal 
       return v[3] - v[0]
     })`), 10)
   }
+  const planes = await p.frame(`Promise.all([100000000,100000001].map(async x => {
+    const obj = ['0 0','0 1','1 0'].map(pt => 'v ' + x + ' ' + pt).concat('f 1 2 3').join('\\n')
+    const [part] = await importMesh(new File([obj], 'plane.obj'))
+    return mesh(await part.blob.arrayBuffer(), 1).center[0]
+  }))`)
+  assert.equal(planes[1] - planes[0], 1)
   const displaced = 'v 100000000 0 0\nv 100000010 0 0\nv 100000000 1 0\nf 1 2 3'
   assert.equal(await p.frame(`importMesh(new File([${JSON.stringify(displaced)}], 'large.obj')).then(async ([p]) => mesh(await p.blob.arrayBuffer(), 1).size[0])`), 10)
   await p.frame(`document.querySelector('#parts').click()`)
@@ -2118,6 +2128,17 @@ await test('machine chat: discovery, a dedicated thread, replies and owner-only 
   assert.equal(retry.status, 200) // a new prompt goes to the same dedicated session, not a fresh one
   await until('the queued prompt', async () => /Now thank you/.test(canvi(['doc', 'get', id, '_chats/' + found.id])) && /chat-thread-1 -/.test(readFileSync(join(tmp, 'chat-t3.log'), 'utf8')))
   await p.close()
+  const build = idOf(canvi(['new', 'model', '--title', 'Chat permissions']))
+  const page = await browser.open(url + '/a/' + build)
+  await page.waitFor(`[...document.querySelectorAll('.tools button')].some(b => b.textContent.trim().startsWith('Chat'))`)
+  await page.eval(`[...document.querySelectorAll('.tools button')].find(b => b.textContent.trim().startsWith('Chat')).click()`)
+  await page.waitFor(`document.querySelector('.agent-composer')?.disabled === false`)
+  await page.eval(`document.querySelector('.agent-composer').value = 'Does this fit?'; [...document.querySelectorAll('.rail button')].find(b => b.textContent === 'Start chat').click()`)
+  await until('review prompt', async () => readFileSync(join(tmp, 'chat.prompt'), 'utf8').includes('Does this fit?'))
+  const prompt = readFileSync(join(tmp, 'chat.prompt'), 'utf8')
+  assert.match(prompt, /questions and reviews read-only/)
+  assert.match(prompt, /Only publish parts or progress .*approval/)
+  await page.close()
 })
 
 await test('static site publishing: safe bundles, offline pages, and GitHub Pages on its own branch', async () => {
@@ -2305,7 +2326,9 @@ await test('Do: repeat a seeded simulation, compare trials and verify numerical 
   await math.frame(`$('formula').value = 'sin(10000*pi*x)'; $('hi').value = .0002; $('probe').value = .0001; calculate()`)
   assert.match(await math.frame(`$('values').textContent`), /Derivative ≈ -31415\.92/)
   assert.equal(await math.frame(`Number.isNaN(derivative(x => Math.sqrt(x), 0, .01))`), true)
-  await math.frame(`$('formula').value = 'oops(x)'; calculate()`)
+  await math.frame(`$('formula').value = 'oops(x)'; $('formula').dispatchEvent(new Event('input', {bubbles:true}))`)
+  assert.ok(await math.frame(`$('csv').disabled && !$('csv').onclick && !$('values').textContent`))
+  await math.frame(`calculate()`)
   assert.equal(await math.frame(`$('csv').disabled`), true)
   await math.close()
   const physics = await startDo('mechanics')
@@ -2461,6 +2484,18 @@ await test('Do: create a blank procedure and retain local measurements across ag
   assert.equal(await p.frame('custom'), mine)
   await p.frame(`$('preset').selectedIndex = examples.length; choose()`)
   await p.waitForFrame(`result?.guide.list[0]?.amount === 2.5`)
+  for (const bad of ['{', '{"stages":[]}']) {
+    await p.frame(`(async () => {
+      const d = new DataTransfer()
+      d.items.add(new File([${JSON.stringify(bad)}], 'invalid.json'))
+      $('file').files = d.files
+      await $('file').onchange()
+    })()`)
+    assert.ok(await p.frame(`!$('problem').hidden && $('source').value === custom`))
+    assert.equal(await p.frame('custom'), mine)
+    await p.frame(`$('code').click(); $('undo').click()`)
+    await p.waitForFrame(`result?.guide.list[0]?.amount === 2.5`)
+  }
   await publish(2, ' '.repeat(65537))
   await p.waitForFrame(`!$('incoming').hidden && $('published').hidden`)
   assert.equal(await p.frame('result.plan.title'), 'Ramp measurements')
@@ -2813,7 +2848,15 @@ await test('Do: research sources stay inert, paired results and agent updates', 
   await big.waitForFrame(`document.querySelector('article p')?.textContent.length === 1048450`)
   await big.frame(`$('notes').value = 'y'.repeat(10000); $('save').click()`)
   assert.ok(await big.frame(`saved.size > 1048576 && saved.size < 2097152`))
-  await big.frame(`window.confirm = () => true; $('notes').value = ''; openEvidence(saved)`)
+  assert.ok(await big.frame(`!$('replaceNotebook').getClientRects().length`))
+  await big.frame(`$('notes').value = 'Unsaved'; openEvidence(saved)`)
+  await big.waitForFrame(`$('replaceNotebook')?.open`)
+  await big.frame(`$('keep').click()`)
+  await big.waitForFrame(`!$('replaceNotebook').open`)
+  assert.equal(await big.frame(`$('notes').value`), 'Unsaved')
+  await big.frame(`openEvidence(saved)`)
+  await big.waitForFrame(`$('replaceNotebook').open`)
+  await big.frame(`$('accept').click()`)
   await big.waitForFrame(`$('notes').value.length === 10000 && document.querySelector('article p')?.textContent.length === 1048450`)
   await big.close()
 })

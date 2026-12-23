@@ -211,7 +211,7 @@ fn chat_prompt(view: &View, doc: &Doc, sid: &str) -> Result<String> {
     if view.meta.r#type == "model" {
         writeln!(
             prompt,
-            "For this 3D build, read the format with \u{60}canvi get model SKILL.md\u{60} and inspect \u{60}canvi get {id}\u{60} before editing. Publish intermediate parts and report progress as described there."
+            "For this 3D build, read the format with \u{60}canvi get model SKILL.md\u{60} and inspect \u{60}canvi get {id}\u{60} before editing. Keep questions and reviews read-only. Only publish parts or progress for requested edits with publication approval. Respect any request to review first."
         )?;
     }
     for (i, msg) in messages(&doc.data)?.iter().enumerate() {
