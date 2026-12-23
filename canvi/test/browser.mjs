@@ -39,7 +39,7 @@ export async function launch() {
   })
 
   // open returns a page: the shell is one target, its sandboxed artifact frame another.
-  async function open(url, headers) {
+  async function open(url, headers, frameInit) {
     const logs = [], sessions = new Map() // sessionId -> target info, for this page's frames only
     let sessionId
     handlers.add(m => {
@@ -49,6 +49,12 @@ export async function launch() {
         sessions.set(m.params.sessionId, m.params.targetInfo)
         send('Runtime.enable', {}, m.params.sessionId).catch(() => {})
         send('Page.enable', {}, m.params.sessionId).catch(() => {})
+        if (frameInit) {
+          const sid = m.params.sessionId
+          send('Page.addScriptToEvaluateOnNewDocument', { source: frameInit }, sid)
+            .catch(e => logs.push(e.message))
+            .finally(() => send('Runtime.runIfWaitingForDebugger', {}, sid).catch(() => {}))
+        }
         send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, m.params.sessionId).catch(() => {})
       }
       if (m.method === 'Target.targetInfoChanged') for (const [s, t] of sessions) if (t.targetId === m.params.targetInfo.targetId) sessions.set(s, m.params.targetInfo)
@@ -65,7 +71,7 @@ export async function launch() {
     await send('Page.enable', {}, sessionId)
     await send('Runtime.enable', {}, sessionId)
     await send('Log.enable', {}, sessionId)
-    await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId)
+    await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: !!frameInit, flatten: true }, sessionId)
     if (headers) { // lets a page be opened as another tailnet user
       await send('Network.enable', {}, sessionId)
       await send('Network.setExtraHTTPHeaders', { headers }, sessionId)

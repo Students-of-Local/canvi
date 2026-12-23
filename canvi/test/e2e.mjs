@@ -73,6 +73,51 @@ let page // artifact id of the plain page used across tests
 
 // ---------------------------------------------------------------- publishing
 
+await test('publishing a release cannot displace a newer build or overwrite an existing tag', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8')
+  const step = name => workflow.split('      - name: ' + name + '\n')[1].split('        run: |\n')[1].split(/\n(?=\S| {1,8}\S)/)[0]
+  const publish = step('Publish')
+  // Run the workflow scripts offline, including their real release validation.
+  function run(sha, head, existing = '404', script = publish) {
+    return spawnSync('bash', ['-eu', '-c', `
+      gh() {
+        case "$1 $2" in
+          "api repos/test/canvi/git/ref/heads/main") [[ -n "$HEAD_SHA" ]] || return 1; echo "$HEAD_SHA" ;;
+          "api repos/test/canvi/releases/tags/build-$GITHUB_SHA")
+            if [[ "$EXISTING" == 404 || "$EXISTING" == 500 ]]; then echo "gh: error (HTTP $EXISTING)" >&2; return 1; fi
+            echo "$EXISTING" ;;
+          "release create") echo "created $3" ;;
+          *) exit 2 ;;
+        esac
+      }
+      ${script}`], { encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_OUTPUT: file('release-output', ''), GITHUB_REPOSITORY: 'test/canvi', GITHUB_SHA: sha, HEAD_SHA: head, EXISTING: existing } })
+  }
+  // A runs while C finishes testing before B. B must never replace C in the queue.
+  assert.match(workflow, /concurrency:\n +group: release\n +queue: max/)
+  assert.match(workflow, /if: github.event_name == 'push' && needs.test.outputs.current == 'true'/)
+  const admitted = (sha, head) => {
+    const r = run(sha, head, '', step('Check main'))
+    assert.equal(r.status, 0, r.stderr)
+    return readFileSync(join(tmp, 'release-output'), 'utf8').trim() === 'current=true'
+  }
+  assert.deepEqual([admitted('a', 'a'), admitted('c', 'c'), admitted('b', 'c')], [true, true, false])
+  const current = run('c', 'c')
+  assert.equal(current.status, 0, current.stderr)
+  assert.match(current.stdout, /created build-c/)
+  const stale = run('a', 'c')
+  assert.equal(stale.status, 0, stale.stderr)
+  assert.doesNotMatch(stale.stdout, /created/)
+  assert.notEqual(run('c', '').status, 0)
+  assert.notEqual(run('c', 'c', '500').status, 0)
+  const assets = ['linux-amd64', 'linux-arm64', 'darwin-arm64'].map(n => ({ name: 'canvi-' + n, size: 42, state: 'uploaded' }))
+  const retry = changes => run('c', 'c', JSON.stringify({ target_commitish: 'c', draft: false, prerelease: false, assets, ...changes }))
+  const complete = retry({})
+  assert.equal(complete.status, 0, complete.stderr)
+  assert.doesNotMatch(complete.stdout, /created/)
+  for (const bad of [{ draft: true }, { prerelease: true }, { target_commitish: 'a' }, { assets: assets.slice(1) },
+    { assets: [{ ...assets[0], size: 0 }, ...assets.slice(1)] }]) assert.notEqual(retry(bad).status, 0)
+})
+
 await test('publish, read back, list', () => {
   const out = canvi(['publish', file('page.html', '<title>First page</title><h1>one</h1>'), '--msg', 'first'])
   page = idOf(out)
@@ -862,6 +907,44 @@ await test('what the person selected is readable by the agent', async () => {
 const board = (x, title) => ({ x, y: 0, w: 1280, h: 720, title })
 const slide = t => `<div style="height: 100%; display: grid; place-items: center"><h1 style="margin: 0; font-size: 84px">${t}</h1></div>\n`
 
+await test('slides: a reorder during initial reads keeps content with each slide', async () => {
+  const id = idOf(canvi(['new', 'slides', '--title', 'Race']))
+  const deck = { title: 'Race', order: ['01.html', '02.html'], notes: {}, boards: { '01.html': board(0, 'One'), '02.html': board(1360, 'Two') } }
+  const publish = () => {
+    file('race/project/canvas.json', JSON.stringify(deck))
+    canvi(['publish', join(tmp, 'race'), '--id', id])
+  }
+  file('race/project/01.html', slide('First'))
+  file('race/project/02.html', slide('Second'))
+  publish()
+  // Let the network finish, but hold the first response inside the editor.
+  const p = await browser.open(`${url}/a/${id}`, undefined, `{
+    const read = window.fetch
+    window.fetch = async (...args) => {
+      const response = await read(...args)
+      if (args[0] === '01.html' && !window.resume) await new Promise(resolve => window.resume = resolve)
+      return response
+    }
+    addEventListener('message', e => { if (e.data?.event?.type === 'version') window.reordered = true })
+  }`)
+  try {
+    await p.waitForFrame("typeof window.resume === 'function'")
+    deck.order.reverse()
+    file('race/project/02.html', slide('Updated'))
+    publish()
+    await p.waitForFrame('window.reordered')
+    await p.frame('window.resume()')
+    await p.waitForFrame("document.getElementById('status').textContent === 'Saved · v3' && document.getElementById('play').textContent === 'Present'")
+    assert.deepEqual(await p.frame("[...document.querySelectorAll('.board .label')].map(el => el.textContent)"), ['Two', 'One'])
+    assert.equal(await p.frame(`${shadow('One')}.querySelector('h1').textContent`), 'First')
+    assert.equal(await p.frame(`${shadow('Two')}.querySelector('h1').textContent`), 'Updated')
+    await p.frame("document.getElementById('play').click()")
+    assert.equal(await p.frame("document.querySelector('#stage .frame').shadowRoot.querySelector('h1').textContent"), 'Updated')
+  } finally {
+    await p.close()
+  }
+})
+
 await test('slides: a deck is a canvas that presents one slide at a time', async () => {
   const out = canvi(['new', 'slides', '--title', 'Quarterly'])
   const id = idOf(out)
@@ -957,6 +1040,7 @@ await test('every type opens empty: what a person starts from New is ready to be
     await p.waitForFrame(expr)
     assert.deepEqual(p.logs.filter(l => /EXCEPTION/.test(l)), [])
     await p.close()
+    if (type === 'sheet') canvi(['archive', id]) // the gallery checks previews with populated rows
   }
 })
 
