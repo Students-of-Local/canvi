@@ -240,11 +240,11 @@ await test('search finds a thing by its name, then by what it says, and nothing 
   assert.deepEqual([one.items.length, one.total, two.total], [2, all.items.length, all.items.length])
   assert.deepEqual([...one.items, ...two.items].map(a => a.id), all.items.slice(0, 4).map(a => a.id))
   assert.ok(all.items.every(a => a.type !== 'type' && !a.archived))
-  assert.deepEqual(Object.keys(all.kinds).sort(), ['design', 'doc', 'page', 'sheet', 'slides', 'whiteboard'])
+  assert.deepEqual(Object.keys(all.kinds).sort(), ['data', 'design', 'doc', 'model', 'page', 'sheet', 'slides', 'whiteboard'])
   assert.equal(Object.values(all.kinds).reduce((n, k) => n + k), all.total)
   assert.deepEqual([all.archived, all.folders['Plans 2026'], (await ask('limit=5&archived=1')).items.map(a => a.id)], [1, 1, [loud]])
   assert.deepEqual((await ask('limit=9&type=sheet&q=tapir')).items.map(a => a.id), [sheet])
-  assert.equal(whole.length, all.total + 5) // without a limit it is the whole list, the types included, as it always was
+  assert.equal(whole.length, all.total + 7) // without a limit it is the whole list, the types included, as it always was
 })
 
 // ---------------------------------------------------------------- security
@@ -680,7 +680,7 @@ await test('the viewer: older versions and restore, sharing, and the comment but
 })
 
 await test('the rest of the command line: list the types, check the wiring, follow events, delete', async () => {
-  assert.deepEqual(canvi(['ls', '--types']).match(/^(design|doc|sheet|slides|whiteboard)\b/gm).sort(), ['design', 'doc', 'sheet', 'slides', 'whiteboard'])
+  assert.deepEqual(canvi(['ls', '--types']).match(/^(data|design|doc|model|sheet|slides|whiteboard)\b/gm).sort(), ['data', 'design', 'doc', 'model', 'sheet', 'slides', 'whiteboard'])
   assert.match(canvi(['doctor']), /ok\s+server reachable[\s\S]*ok\s+identity\s+owner@test[\s\S]*ok\s+server's own address[\s\S]*inside a T3 thread\s+thread-a/)
   const id = idOf(canvi(['publish', file('gone.html', '<title>Short lived</title><p id="x">here</p>')]))
   const ev = spawn(bin, ['events', '--a', id, '--since', '0'], { env: { ...process.env, HOME: join(tmp, 'home-thread-a'), CANVI_URL: url }, stdio: ['ignore', 'pipe', 'ignore'] })
@@ -935,7 +935,7 @@ await test('document: an agent publishes it, a person edits it in place, each se
 })
 
 await test('every type opens empty: what a person starts from New is ready to be worked in, with nothing published to it', async () => {
-  const ready = { doc: `document.getElementById('doc').isContentEditable && !document.getElementById('bar').hidden`, sheet: `!!document.querySelector('thead')`, whiteboard: `!document.getElementById('bar').hidden`,
+  const ready = { data: `!document.getElementById('import').hidden`, model: `!document.getElementById('add').hidden`, doc: `document.getElementById('doc').isContentEditable && !document.getElementById('bar').hidden`, sheet: `!!document.querySelector('thead')`, whiteboard: `!document.getElementById('bar').hidden`,
     design: `/^Saved · v1/.test(document.getElementById('status').textContent)`, slides: `/^Saved · v1/.test(document.getElementById('status').textContent)` }
   for (const [type, expr] of Object.entries(ready)) {
     const id = idOf(canvi(['new', type, '--title', 'Empty ' + type]))
@@ -1028,6 +1028,691 @@ await test('sheet: rows are documents; formulas compute; a person and an agent f
   await p.close()
 })
 
+// Part packets use stored entries. Read their names and bytes independently.
+function entries(zip) {
+  const files = {}
+  for (let i = 0; zip.readUInt32LE(i) === 0x04034b50;) {
+    assert.equal(zip.readUInt16LE(i + 8), 0)
+    const end = i + 30 + zip.readUInt16LE(i + 26), start = end + zip.readUInt16LE(i + 28)
+    const name = zip.toString('utf8', i + 30, end)
+    i = start + zip.readUInt32LE(i + 18)
+    files[name] = zip.subarray(start, i)
+  }
+  return files
+}
+
+await test('3D Builds: real uploads, live parts, lighting, steps, stress, downloads and history', async () => {
+  const p = await browser.open(url + '/?type=model')
+  await p.waitFor(`document.querySelector('.list header button:not(.toggle)')?.textContent === 'New 3D build'`)
+  await p.eval(`document.querySelector('.list header button:not(.toggle)').click()`)
+  await p.waitForFrame(`!document.querySelector('#add').hidden`)
+  const id = await p.eval(`location.pathname.split('/').pop()`), getModel = () => JSON.parse(canvi(['get', id, 'project/model.json']))
+  const run = code => p.frame(`(() => { const $ = s => document.querySelector(s); ${code} })()`)
+  const click = s => run(`$('${s}').click()`)
+  const stl = x => `solid base\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex ${x} 0 0\nvertex 0 2 1\nendloop\nendfacet\nendsolid base\n`
+  const upload = texts => run(`const d = new DataTransfer(); ${JSON.stringify(texts)}.forEach((s,i) => d.items.add(new File([s], 'part' + i + '.stl'))); $('#files').files = d.files; $('#files').dispatchEvent(new Event('change'))`)
+  await upload([stl(100)])
+  await p.waitForFrame(`document.querySelector('#dimensions').textContent.includes('100 × 2 × 1 mm')`)
+  assert.match(canvi(['get', 'model', 'SKILL.md']), /project\/model.json/)
+  const before = getModel()
+  await upload([stl(5), 'broken'])
+  await p.waitForFrame(`document.querySelector('#error').textContent.includes('Invalid STL')`)
+  assert.deepEqual(getModel(), before)
+  assert.match(canvi(['log', id]), /^v2\s/)
+  const binary = Buffer.alloc(134)
+  binary.writeUInt32LE(1, 80)
+  ;[8, 0, 0, 8, 2, 0, 10, 0, 1].forEach((v, i) => binary.writeFloatLE(v, 96 + 4 * i))
+  const assembly = { unit: 'm', parts: [{ name: 'Deck', file: 'deck.stl', step: 'Place the deck' }, { name: 'Cap', file: 'cap.stl', material: 'Steel' }],
+    views: [{ kind: 'wind', name: 'Estimate wind' }, { kind: 'bounce', name: 'Estimate bounce' }, { kind: 'response', name: 'Forced response' }],
+    setting: [{ name: 'River', file: 'river.stl' }, { name: 'Walker', person: true, heightMM: 1760, path: [[0,0,0],[0,2,0]] }], supplies: [{ name: 'Bolt', qty: 4 }] }
+  file('bridge/project/model.json', JSON.stringify(assembly))
+  file('bridge/project/deck.stl', stl(10)); file('bridge/project/cap.stl', binary); file('bridge/project/river.stl', stl(15))
+  canvi(['publish', join(tmp, 'bridge'), '--id', id])
+  await p.waitForFrame(`document.querySelector('#dimensions').textContent.includes('10 × 2 × 1 m')`)
+  const report = (text, file) => canvi(['doc', 'set', id, 'build/progress', JSON.stringify({ text, file })], { thread: 'builder' })
+  report('Shaping', 'cap.stl')
+  await p.waitForFrame(`document.querySelector('#activity').textContent.includes('Shaping · Cap')`)
+  await click('#follow')
+  await run(`$('canvas').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight'}))`)
+  report('Fitting', 'deck.stl')
+  await p.waitForFrame(`document.querySelector('#activity').textContent.includes('Fitting · Deck')`)
+  assert.equal(await run(`return $('#follow').textContent`), 'Follow')
+  canvi(['doc', 'rm', id, 'build/progress'])
+  await p.waitForFrame(`document.querySelector('#activity').hidden`)
+  await click('#parts')
+  await run(`$('#material').value = 'Oak'; $('#material').dispatchEvent(new Event('input')); $('#save').click()`)
+  await until('edited material', async () => getModel().parts[0].material === 'Oak')
+  assert.deepEqual(getModel().setting, assembly.setting)
+  await click('[data-mode="try"]')
+  assert.equal(await run(`return $('#lighting').hidden && !$('#motion').hidden`), true)
+  await click('#animate')
+  await p.waitForFrame(`document.querySelector('#time').valueAsNumber > 10`)
+  await click('#animate')
+  assert.equal(await run(`return $('#animate').textContent`), 'Play')
+  const estimate = async (n, values) => {
+    await click('#more'); await click('#scenarios button:nth-child(' + n + ')')
+    return run(`[...document.querySelectorAll('#fields input')].forEach((f,i) => f.value = ${JSON.stringify(values)}[i]); $('#fields').dispatchEvent(new Event('input')); return $('#value').textContent`)
+  }
+  assert.equal(await estimate(1, [10, 1.2, 1, 10]), '600 N drag')
+  assert.equal(await estimate(2, [4 * Math.PI ** 2, 1]), '1 Hz')
+  assert.equal(await estimate(3, [100, 1, 0, 5]), 'Enter positive values.')
+  assert.match(await estimate(3, [100, 1, .1, 5]), /Sampled peak 0.25126 m/)
+  const dir = join(tmp, 'model-downloads')
+  mkdirSync(dir); await p.downloads(dir)
+  await click('#csv')
+  await until('response samples', async () => existsSync(join(dir, 'response.csv')))
+  const series = readFileSync(join(dir, 'response.csv'), 'utf8').split('\n')
+  assert.equal(series.length, 202)
+  assert.equal(+series[101].split(',')[1], .25)
+  await click('[data-mode="build"]')
+  const frame = n => run(`$('#progress').value = ${n}; $('#progress').dispatchEvent(new Event('input')); return $('canvas').toDataURL().length`)
+  const empty = await frame(0), partial = await frame(25), full = await frame(100)
+  assert.notEqual(empty, full)
+  assert.notEqual(partial, full)
+  assert.notEqual(partial, empty)
+  await click('#next')
+  assert.match(await run(`return $('#caption').textContent`), /Step 2 of 2.*Cap/)
+  await click('#bill'); await click('#stl')
+  await until('guide and original part', async () => existsSync(join(dir, 'build.txt')) && existsSync(join(dir, 'cap.stl')))
+  const guide = readFileSync(join(dir, 'build.txt'), 'utf8')
+  assert.match(guide, /Deck Oak[\s\S]*Cap Steel[\s\S]*4 × Bolt[\s\S]*Place the deck/)
+  assert.doesNotMatch(guide, /River|Walker/)
+  assert.deepEqual(readFileSync(join(dir, 'cap.stl')), binary)
+  await click('#bundle')
+  await until('meter part packet', async () => existsSync(join(dir, 'part-2.zip')))
+  const packet = entries(readFileSync(join(dir, 'part-2.zip')))
+  assert.deepEqual(packet['cap.stl'], binary)
+  assert.match(String(packet['notes.txt']), /^STL units m$/m)
+  assert.equal(await run(`return mesh(Uint8Array.from([${[...packet['cap.stl']]}]).buffer, 1000).size[0]`), 2000)
+  await click('#prev'); await click('#more'); await click('[data-mode="stress"]')
+  const load = n => run(`$('#modulus').value = ${n}; $('#modulus').dispatchEvent(new Event('input')); return $('#result').textContent`)
+  assert.match(await load(10000), /10000 mm.*25 MPa/) // 100 N, 10 m, 10,000 mm³
+  assert.doesNotMatch(await load(0), /MPa/)
+  await click('[data-mode="edit"]'); await click('#parts')
+  await run(`$('#material').value = 'Stale'; $('#material').dispatchEvent(new Event('input'))`)
+  const prior = await (await http('GET', '/api/a/' + id)).json()
+  file('bridge/project/model.json', JSON.stringify(getModel()))
+  file('bridge/project/deck.stl', stl(20))
+  file('bridge/project/new.txt', 'Later addition')
+  canvi(['publish', join(tmp, 'bridge'), '--id', id])
+  await p.waitForFrame(`document.querySelector('#error').textContent.includes('Changes elsewhere')`)
+  await click('#save')
+  await p.waitForFrame(`document.querySelector('#error').textContent.includes('newer version')`)
+  assert.equal(getModel().parts[0].material, 'Oak')
+  await p.eval(`const v = document.querySelector('[title=Versions]'); v.value = '4'; v.dispatchEvent(new Event('change'))`)
+  await p.waitForFrame(`document.querySelector('#add').hidden && document.querySelector('#dimensions').textContent.includes('10 × 2 × 1 m')`)
+  await click('#parts'); await click('#stl')
+  assert.equal(await run(`return $('#manual').hidden && $('#sketch').hidden`), true)
+  await until('old version bytes', async () => readFileSync(join(dir, 'deck.stl'), 'utf8') === stl(10))
+  canvi(['share', id, '--access', 'tailnet'])
+  const viewer = await browser.open(url + '/a/' + id, { 'X-Dev-User': 'guest@test' })
+  await viewer.waitForFrame(`document.querySelector('#dimensions').textContent.includes('20 × 2 × 1 m')`)
+  assert.equal(await viewer.frame(`document.querySelector('#add').hidden && document.querySelector('#material').readOnly && document.querySelector('#manual').hidden && document.querySelector('#sketch').hidden`), true)
+  assert.equal((await http('POST', '/api/a/' + id + '/v?base=5', {
+    headers: { 'X-Dev-User': 'guest@test', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ files: { 'project/model.json': JSON.stringify({ parts: [] }) } }),
+  })).status, 403)
+  assert.deepEqual(p.logs.filter(l => l.includes('EXCEPTION')), [])
+  await viewer.close()
+  await p.eval(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Restore this version').click()`)
+  await p.waitForFrame(`!document.querySelector('#add').hidden && document.querySelector('#dimensions').textContent.includes('10 × 2 × 1 m')`)
+  assert.equal(canvi(['get', id, 'project/deck.stl']), stl(10))
+  const restored = await (await http('GET', '/api/a/' + id)).json()
+  assert.deepEqual(restored.files, prior.files)
+  assert.deepEqual(Buffer.from(await (await http('GET', '/api/a/' + id + '/f/project/cap.stl')).arrayBuffer()), binary)
+  await p.close()
+})
+
+await test('3D Builds: edit by hand, preserve source files and reject stale placement edits', async () => {
+  const id = idOf(canvi(['new', 'model', '--title', 'Manual placement']))
+  const parts = [{ name: 'Bracket', file: 'bracket.stl' }, { name: 'Mount', file: 'mount.stl' }]
+  const stl = 'solid bracket\nfacet normal 0 0 1 outer loop vertex 0 0 0 vertex 10 0 0 vertex 0 4 2 endloop endfacet\nendsolid bracket\n'
+  const publish = data => {
+    file('hand/project/model.json', JSON.stringify(data))
+    canvi(['publish', join(tmp, 'hand'), '--id', id])
+  }
+  const data = () => JSON.parse(canvi(['get', id, 'project/model.json']))
+  file('hand/project/bracket.stl', stl)
+  file('hand/project/mount.stl', stl.replace('vertex 10', 'vertex 12'))
+  publish({ parts, machine: { name: 'Fixture', source: 'Test', volume: [10, 4, 2] } })
+  let p = await browser.open(url + '/a/' + id)
+  const run = code => p.frame(`(() => { const $ = s => document.querySelector(s); ${code} })()`)
+  const click = s => run(`$('${s}').click()`)
+  const ready = () => p.waitForFrame(`document.querySelector('#pick')?.options.length === 2`)
+  const values = () => run(`return [...document.querySelectorAll('#axes input')].map(f => f.valueAsNumber)`)
+  const enter = a => run(`document.querySelectorAll('#axes input').forEach((f,i) => f.value = ${JSON.stringify(a)}[i]); $('#axes').dispatchEvent(new Event('input'))`)
+  await ready()
+  await click('#parts'); await click('#manual')
+  await p.waitForFrame(`document.querySelector('#done').getBoundingClientRect().width > 0`)
+  const drag = async (selector, dx, dy) => {
+    const frame = await p.eval(`document.querySelector('iframe.frame').getBoundingClientRect().toJSON()`)
+    const el = await run(`return $('${selector}').getBoundingClientRect().toJSON()`)
+    const x = frame.x + el.x + el.width / 2, y = frame.y + el.y + el.height / 2
+    const mouse = (type, x, y) => p.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+    await mouse('mousePressed', x, y)
+    await mouse('mouseMoved', x + dx, y + dy)
+    await mouse('mouseReleased', x + dx, y + dy)
+  }
+  await drag('[data-axis="2"] path', 0, -32)
+  assert.ok((await values())[2] > 0)
+  await drag('[data-axis="5"] circle', -15, -15)
+  assert.ok(Math.abs((await values())[5]) > 1)
+  await click('#cancel')
+  assert.match(canvi(['log', id]), /^v2\s/)
+  assert.deepEqual(data().parts, parts)
+  await run(`$('#units').value = '1000'; $('#manual').click()`)
+  assert.deepEqual(await values(), [0, 0, 0, 0, 0, 0])
+  await enter([1e6, 0, 0, 0, 0, 0])
+  assert.ok(await run(`return $('#done').disabled && $('#finish').disabled`))
+  await enter([.002, -.003, .004, 90, 90, 0])
+  await click('#done')
+  await p.waitForFrame(`document.querySelector('#hand').hidden && !document.querySelector('#manual').disabled`)
+  const pose = { moveMM: [2, -3, 4], rotateDeg: [90, 90, 0] }
+  assert.deepEqual(data().parts, [{ ...parts[0], placement: pose }, parts[1]])
+  assert.equal(canvi(['get', id, 'project/bracket.stl']), stl)
+  await p.close()
+  p = await browser.open(url + '/a/' + id)
+  await ready()
+  await click('#parts'); await click('#manual')
+  assert.deepEqual(await values(), [2, -3, 4, 90, 90, 0])
+  await click('#done')
+  assert.match(canvi(['log', id]), /^v3\s/)
+  await click('#manual')
+  await click('#origin')
+  assert.deepEqual(await values(), [0, 0, 0, 0, 0, 0])
+  await click('#cancel')
+  const dir = join(tmp, 'hand-downloads')
+  mkdirSync(dir); await p.downloads(dir)
+  await click('#package'); await click('#bundle'); await click('[data-mode="build"]'); await click('#bill')
+  await until('assembly and instructions', async () => ['assembly.3mf', 'part-1.zip', 'build.txt'].every(n => existsSync(join(dir, n))))
+  const zip = readFileSync(join(dir, 'assembly.3mf'))
+  const vertices = await p.frame(`(async () => {
+    const f = new File([Uint8Array.from(atob('${zip.toString('base64')}'), c => c.charCodeAt(0))], 'assembly.3mf')
+    return [...mesh(await (await importMesh(f))[0].blob.arrayBuffer(), 1).v].map(n => +n.toFixed(6))
+  })()`)
+  // Around (5,2,1), X then Y at 90 degrees maps (x,y,z) to (y,-z,-x).
+  assert.deepEqual(vertices, [5, 0, 10, 5, 0, 0, 9, -2, 10])
+  const packet = entries(readFileSync(join(dir, 'part-1.zip')))
+  assert.equal(String(packet['bracket.stl']), stl)
+  for (const text of [String(packet['notes.txt']), readFileSync(join(dir, 'build.txt'), 'utf8')]) {
+    assert.match(text, /90, 90, 0°.*2, -3, 4/)
+    assert.match(text, /10 × 4 × 2 mm · fits upright/)
+  }
+  await click('#more'); await click('[data-mode="stress"]')
+  assert.match(await run(`return $('#result').textContent`), /Span 10 mm along X/)
+  await click('[data-mode="edit"]'); await click('#parts'); await click('#manual')
+  await enter([1, 2, 3, 4, 5, 6])
+  publish({ parts: [{ ...parts[0], material: 'New material' }, parts[1]] })
+  await p.waitForFrame(`document.querySelector('#error').textContent.includes('Changes elsewhere')`)
+  await click('#finish')
+  await p.waitForFrame(`document.querySelector('#error').textContent.includes('newer version')`)
+  assert.deepEqual(await values(), [1, 2, 3, 4, 5, 6])
+  await click('#cancel')
+  await p.waitForFrame(`document.querySelector('#material').value === 'New material'`)
+  assert.equal(data().parts[0].placement, undefined)
+  assert.match(canvi(['log', id]), /^v4\s/)
+  assert.deepEqual(p.logs.filter(l => l.includes('EXCEPTION')), [])
+  await p.close()
+})
+
+await test('3D Builds: draw closed solids and measure on a phone without committing previews', async () => {
+  const id = idOf(canvi(['new', 'model', '--title', 'From a sketch']))
+  const p = await browser.open(url + '/a/' + id)
+  // Keep the frame and the shell on the same device scale for touch input.
+  await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: await p.eval('devicePixelRatio'), mobile: true })
+  await p.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 })
+  await p.waitForFrame(`document.querySelector('#sketch')?.hidden === false && innerWidth === 390`)
+  const run = code => p.frame(`(() => { const $ = s => document.querySelector(s); ${code} })()`)
+  const click = s => run(`$('${s}').click()`)
+  const tool = i => click('#tools button:nth-child(' + i + ')')
+  const set = (i, value) => run(`const f = document.querySelectorAll('#sizing input')[${i}]; f.value = ${value}; f.dispatchEvent(new Event('input', {bubbles:true}))`)
+  const parts = () => JSON.parse(canvi(['get', id, 'project/model.json'])).parts
+  const drag = async (dx, dy) => {
+    const outer = await p.eval(`document.querySelector('iframe.frame').getBoundingClientRect().toJSON()`)
+    const rect = await run(`return $('#sheet').getBoundingClientRect().toJSON()`)
+    const x = outer.x + rect.left + rect.width / 2, y = outer.y + rect.top + rect.height * .47
+    for (const [type, touchPoints] of [['touchStart', [{ x, y }]], ['touchMove', [{ x: x+dx, y: y+dy }]], ['touchEnd', []]]) {
+      await p.send('Input.dispatchTouchEvent', { type, touchPoints })
+    }
+  }
+  const commit = async n => {
+    await click('#create')
+    await p.waitForFrame(`document.querySelector('#pick').options.length === ${n} && !document.querySelector('#sketch').disabled`)
+    assert.equal(await run(`return $('#pick').selectedIndex`), n - 1)
+  }
+  const emptyView = await run(`return $('canvas').toDataURL()`)
+  await click('#sketch'); await tool(4)
+  await drag(52, 0)
+  const measured = await run(`return $('#readout').textContent`)
+  assert.match(measured, /Floor to floor/)
+  const mm = +measured.match(/≈ ([\d.]+) mm/)[1]
+  assert.ok(Math.abs(mm - 52 * 100 / (390 * .92)) < .01)
+  await click('#discard')
+  assert.equal(await run(`return $('canvas').toDataURL() === ${JSON.stringify(emptyView)}`), true)
+  assert.match(canvi(['log', id]), /^v1\s/)
+  await click('#sketch'); await tool(2); await drag(52, 0)
+  assert.ok(await run(`return $('#sizing label:nth-child(2)').offsetWidth === 0 && $('#draft').scrollWidth <= innerWidth`))
+  assert.ok(Math.abs(await run(`return $('#sizing input').valueAsNumber`) - 2 * mm) < .01)
+  await set(2, -1)
+  assert.equal(await run(`return $('#create').disabled`), true)
+  await set(0, 30); await set(2, 5)
+  await commit(1)
+  assert.equal(await run(`return $('#dimensions').textContent`), '30 × 30 × 5 mm')
+  assert.ok(parts()[0].placement.moveMM.every(n => Math.abs(n) < .01))
+  await click('#parts'); await click('#sketch'); await tool(4)
+  await drag(32, 0)
+  assert.match(await run(`return $('#readout').textContent`), /Surface to surface/)
+  await tool(1); await drag(48, 40); await set(0, 12); await set(1, 8); await set(2, 4)
+  await commit(2)
+  assert.equal(await run(`return $('#dimensions').textContent`), '12 × 8 × 4 mm')
+  await click('#parts'); await click('#sketch'); await tool(3)
+  await drag(55, 12); await set(0, 20); await set(2, 2)
+  await commit(3)
+  assert.equal(await run(`return $('#dimensions').textContent`), '20 × 2 × 2 mm')
+  assert.deepEqual(parts().map(x => x.name), ['Cylinder', 'Box', 'Bar'])
+  assert.notEqual(parts()[2].placement.rotateDeg[2], 0)
+  for (const part of parts()) {
+    // Each directed triangle edge must have exactly one opposing edge.
+    const closed = await p.frame(`(async () => {
+      const {v} = mesh(await (await fetch('project/${part.file}')).arrayBuffer(), 1), edges = new Set()
+      for (let i = 0; i < v.length; i += 9) for (let j = 0; j < 3; j++) {
+        const vertex = k => v.slice(i+3*k, i+3*k+3).join(',')
+        const a = vertex(j), b = vertex((j+1)%3)
+        edges.add(a + '/' + b)
+      }
+      return edges.size === v.length / 3 && [...edges].every(x => edges.has(x.split('/').reverse().join('/')))
+    })()`)
+    assert.ok(closed, part.name)
+  }
+  await click('#parts'); await click('#sketch'); await drag(60, 42)
+  const before = parts()
+  file('other/project/model.json', JSON.stringify({parts: before, tools:['Ruler']}))
+  canvi(['publish', join(tmp, 'other'), '--id', id])
+  await p.waitForFrame(`document.querySelector('#error').textContent.includes('Changes elsewhere')`)
+  await click('#create')
+  await p.waitForFrame(`document.querySelector('#error').textContent.includes('newer version')`)
+  assert.ok(await run(`return !$('#hand').hidden && $('#sizing input').valueAsNumber > 0`))
+  await click('#discard')
+  assert.deepEqual(parts(), before)
+  assert.match(canvi(['log', id]), /^v5\s/)
+  assert.deepEqual(p.logs.filter(l => l.includes('EXCEPTION')), [])
+  await p.close()
+})
+
+await test('3D Builds: lighting, guide chapters, companion files, projected spans and mesh-free instructions', async () => {
+  const id = idOf(canvi(['new', 'model', '--title', 'Lamp']))
+  const project = { unit: 'm', tools: ['Ruler'], before: ['Lay out parts'], parts: [], finish: ['Check the switch'] }
+  const publish = () => {
+    file('lamp/project/model.json', JSON.stringify(project))
+    canvi(['publish', join(tmp, 'lamp'), '--id', id])
+  }
+  publish()
+  const p = await browser.open(url + '/a/' + id)
+  const run = code => p.frame(`(() => { const $ = s => document.querySelector(s); ${code} })()`)
+  const click = s => run(`$('${s}').click()`)
+  await p.waitForFrame(`!document.querySelector('#add').hidden`)
+  await click('[data-mode="build"]')
+  assert.match(await run(`return $('#caption').textContent`), /Step 1 of 2.*Lay out/)
+  await click('#next')
+  assert.match(await run(`return $('#caption').textContent`), /Check the switch/)
+  const triangle = (x,y) => `solid part\nfacet normal 0 0 1 outer loop vertex 0 0 0 vertex ${x} ${y} 0 vertex 0 0 .1 endloop endfacet\nendsolid part`
+  project.parts = [
+    { file: 'rail.stl', name: 'Rail', unit: 'mm', make: ['Measure', 'Align'], cad: 'rail.step', files: ['outline.gbr'] },
+    { file: 'light.stl', name: 'Light', light: true, axis: [3,4,0] }
+  ]
+  file('lamp/project/rail.stl', triangle(1000, 0))
+  file('lamp/project/light.stl', triangle(.6, .8))
+  file('lamp/project/outline.gbr', 'Outline')
+  file('lamp/project/rail.step', 'ISO-10303-21;\nEND-ISO-10303-21;')
+  publish()
+  await p.waitForFrame(`document.querySelector('#pick').options.length === 2`)
+  await click('#next')
+  assert.match(await run(`return $('#caption').textContent`), /Step 2 of 6.*Measure/)
+  const dir = join(tmp, 'cad')
+  mkdirSync(dir); await p.downloads(dir)
+  await click('#list details[open] button')
+  await until('STEP attachment', async () => readFileSync(join(dir, 'rail.step'), 'utf8') === 'ISO-10303-21;\nEND-ISO-10303-21;')
+  await click('#bundle')
+  await until('fabrication packet', async () => existsSync(join(dir, 'part-1.zip')))
+  const packet = entries(readFileSync(join(dir, 'part-1.zip')))
+  assert.equal(String(packet['outline.gbr']), 'Outline')
+  assert.equal(String(packet['rail.step']), 'ISO-10303-21;\nEND-ISO-10303-21;')
+  assert.match(String(packet['notes.txt']), /Lay out parts[\s\S]*Measure[\s\S]*Align/)
+  await click('[data-mode="try"]')
+  const pixel = () => run(`return $('canvas').getContext('2d').getImageData(5,5,1,1).data[0]`)
+  const day = await pixel()
+  assert.equal(await run(`return $('#motion').hidden && !$('#lighting').hidden`), true)
+  await click('#lamp')
+  assert.ok(await pixel() < day)
+  await click('#lamp')
+  assert.equal(await pixel(), day)
+  await click('#more'); await click('[data-mode="stress"]')
+  for (const i of [0, 1]) {
+    assert.match(await run(`$('#pick').selectedIndex = ${i}; $('#pick').dispatchEvent(new Event('change'))
+      $('#modulus').value = 1000; $('#modulus').dispatchEvent(new Event('input')); return $('#result').textContent`), /1000 mm.*25 MPa/)
+  }
+  await p.close()
+})
+
+await test('3D Builds: named beam loads, peaks, deflection, recovery and export', async () => {
+  const { default: beam } = await import('../types/model/beam.js')
+  const point = { name: 'Tool', force: 120, at: .5 }, uniform = { name: 'Weight', force: 120, at: 'uniform' }
+  const study = { loads: [point], modulus: 1000, youngGPa: 200, inertia: 10000, strength: 150, limit: 2.5, required: 2 }
+  const check = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, actual + ' vs ' + expected)
+  const r = beam(1000, study)
+  check(r.peak.stress, 30)
+  check(r.factor, 5)
+  check(r.sag.bend, 1.25)
+  check(r.multiplier, 2)
+  check(beam(1000, { ...study, loads: [uniform] }).sag.bend, 1.25 * 5 / 8)
+  check(beam(1000, { ...study, loads: [uniform], support: 'clamp' }).sag.bend, 7.5)
+  const tip = beam(1000, { ...study, support: 'clamp', loads: [{ ...point, at: 1 }] })
+  check(tip.peak.stress, 120)
+  check(tip.sag.bend, 20)
+  check(tip.peak.t, 0)
+  check(tip.sag.t, 1)
+  const mixed = { ...study, loads: [point, uniform] }
+  const off = beam(1000, { loads: [{ ...point, at: .231 }] })
+  check(off.peak.t, .231)
+  check(off.peak.moment, 120000 * .231 * .769)
+  check(off.left + off.right, 120)
+  assert.equal(off.peak.stress, undefined)
+  assert.equal(off.sag.bend, undefined)
+  check(beam(1000, { ...study, modulus: undefined }).sag.bend, 1.25)
+  check(beam(1000, { loads: [{ ...point, force: 10, at: .23 }, uniform] }).peak.t, .5 - 2.3 / 120)
+  assert.ok(beam(1000, { loads: Array(12).fill(point) }).samples.length <= 226)
+  for (const invalid of [{ support: 'free' }, { loads: Array(13).fill(point) }, { loads: [{ ...point, at: 2 }] },
+    { loads: [] }, { inertia: -1 }, { modulus: 0 }, { strength: Infinity }, { youngGPa: null }]) {
+    assert.equal(beam(1000, { ...study, ...invalid }), undefined)
+  }
+
+  const id = idOf(canvi(['new', 'model', '--title', 'Beam']))
+  file('beam/project/rail.stl', 'solid rail\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1000 0 0\nvertex 0 20 10\nendloop\nendfacet\nendsolid rail\n')
+  const publish = spec => {
+    file('beam/project/model.json', JSON.stringify({ parts: [{ name: 'Rail', file: 'rail.stl', study: spec }] }))
+    canvi(['publish', join(tmp, 'beam'), '--id', id])
+  }
+  publish(mixed)
+  const p = await browser.open(url + '/a/' + id)
+  const run = code => p.frame(`(() => { const $ = s => document.querySelector(s); ${code} })()`)
+  const click = s => run(`$('${s}').click()`)
+  await p.waitForFrame('document.querySelector("#pick")?.options.length === 1')
+  await click('#more'); await click('[data-mode="stress"]')
+  const set = (key, value) => run(`const el = $('#${key}'); el.value = '${value}'; el.dispatchEvent(new Event('input')); return $('#metrics').innerText`)
+  assert.match(await set('factor', 200), /90 MPa[\s\S]*4.0625 mm/)
+  await click('#peak')
+  const before = await run(`return $('canvas').toDataURL().length`)
+  await run(`$('#view').selectedIndex = 2; $('#view').dispatchEvent(new Event('change'))`)
+  assert.notEqual(await run(`return $('canvas').toDataURL().length`), before)
+  assert.match(await run(`return $('#metrics').innerText`), /90 MPa/)
+  assert.match(await set('support', 'clamp'), /240 MPa/)
+  await click('#addForce')
+  assert.equal(await run(`return $('#forces').childElementCount`), 3)
+  await click('#forces > div:last-child button')
+  await set('modulus', 0)
+  assert.equal(await run(`return $('#samples').disabled && $('#profile').hidden && !$('#metrics').textContent`), true)
+  await click('#restoreStudy')
+  assert.match(await run(`return $('#metrics').innerText`), /45 MPa/)
+  const dir = join(tmp, 'beam-csv')
+  mkdirSync(dir); await p.downloads(dir)
+  await click('#samples')
+  await until('beam samples', async () => existsSync(join(dir, 'beam.csv')))
+  const csv = readFileSync(join(dir, 'beam.csv'), 'utf8').split('\n')
+  assert.deepEqual(csv[101].split(',').map(Number), [500, 45000, 45, 2.03125])
+  publish({ loads: [{ ...point, at: -1 }] })
+  await p.waitForFrame('document.querySelector("#error").textContent.includes("Invalid beam study")')
+  publish({ loads: [uniform] })
+  await p.waitForFrame('document.querySelector("#metrics").textContent.includes("Peak moment") && document.querySelector("#error").hidden')
+  assert.equal(await run(`return $('#profile').hidden && !$('#modulus').value`), true)
+  await p.close()
+})
+
+await test('3D Builds: sourced machine checks, stock, repeatable tolerance trials and exports', async () => {
+  const id = idOf(canvi(['new', 'model', '--title', 'Electronics enclosure']))
+  const machine = { name: 'Workshop', source: 'Profile A', volume: [10, 20, 2], materials: ['PLA'], filament: 1.75, pcb: { trace: .2, gap: .1, drill: .3 } }
+  const fit = { name: 'Clearance', source: 'Drawing B', min: .08, max: .12, terms: [
+    { name: 'Bore', nominal: 10, tolerance: .03 }, { name: 'Shaft', nominal: -9.9, tolerance: .01 }
+  ] }
+  const parts = [
+    { name: 'Case', file: 'case.stl', material: 'ABS', filament: 2.85, stock: { amount: 1.8, unit: 'g' }, qty: 3 },
+    { name: 'Board', file: 'board.stl', pcb: { trace: .15, gap: .1, drill: .32 } }
+  ]
+  for (const { file: name } of parts) file('kit/project/' + name, 'solid kit\nfacet normal 0 0 1 outer loop vertex 0 0 0 vertex 20 0 0 vertex 0 10 2 endloop endfacet\nendsolid kit')
+  const publish = () => {
+    file('kit/project/model.json', JSON.stringify({ machine, parts, fits: [fit] }))
+    canvi(['publish', join(tmp, 'kit'), '--id', id])
+  }
+  publish()
+  const p = await browser.open(url + '/a/' + id)
+  const run = code => p.frame(`(() => { const $ = s => document.querySelector(s); ${code} })()`)
+  await p.waitForFrame(`document.querySelector('#workshop input')`)
+  await run(`$('[data-mode="build"]').click(); $('#workshop summary').click()`)
+  const summary = await run(`return $('#workshop').textContent`)
+  assert.match(summary, /Profile A[\s\S]*rotate to YXZ, ABS not listed, filament 2\.85 mm mismatch, stock 1\.8 × 3 = 5\.4 g/)
+  assert.match(summary, /trace 0\.15 mm below minimum, gap 0\.1 mm meets minimum, drill 0\.32 mm meets minimum/)
+  assert.match(summary, /Worst case 0\.06 to 0\.14 mm[\s\S]*2744 of 4096[\s\S]*Bore accounts for 90%/)
+  const changed = await run(`$('#workshop select').selectedIndex = 1; const s = $('#workshop input'); s.value = 0; s.dispatchEvent(new Event('input')); return $('#workshop').textContent`)
+  assert.match(changed, /Worst case 0\.09 to 0\.11 mm[\s\S]*4096 of 4096/)
+  const dir = join(tmp, 'trials')
+  mkdirSync(dir); await p.downloads(dir)
+  await run(`$('#workshop button').click(); $('#bill').click()`)
+  await until('fit results and guide', async () => existsSync(join(dir, 'tolerance-1.csv')) && existsSync(join(dir, 'build.txt')))
+  const csv = readFileSync(join(dir, 'tolerance-1.csv'), 'utf8').trim().split('\n')
+  assert.equal(csv.length, 4097)
+  assert.ok(csv.slice(1).every(line => +line.split(',')[1] >= .09 && +line.split(',')[1] <= .11 && line.endsWith(',1')))
+  assert.match(readFileSync(join(dir, 'build.txt'), 'utf8'), /At 100%[\s\S]*2744 of 4096/)
+  fit.terms[0].tolerance = -1
+  publish()
+  await p.waitForFrame(`document.querySelector('#error').textContent.includes('tolerance')`)
+  assert.equal(await run(`return $('#revision').innerText`), 'Showing v2')
+  fit.terms[0].tolerance = .03
+  machine.name = 'New machine'
+  publish()
+  await p.waitForFrame(`document.querySelector('#revision').hidden && document.querySelector('#workshop').textContent.includes('New machine')`)
+  assert.equal(await run(`return $('#error').hidden`), true)
+  const check = (dimensions, part) => run(`return checkMachine({name:'Shop',source:'Spec',volume:${JSON.stringify(dimensions)}},[${JSON.stringify(part)}]).join(' ')`)
+  for (const normal of ['Y','Z', null]) {
+    const board = { name: 'PCB', size: normal === 'Z' ? [100,80,1.6] : [100,1.6,80], pcb: { ...machine.pcb } }
+    if (normal) board.pcb.normal = normal
+    assert.match(await check([110,50,100], board), normal ? /exceeds box/ : /fit unknown/)
+    if (normal) assert.match(await check([110,80,100], board), /fits upright|rotate to XZY/)
+  }
+  parts.length = 0
+  publish()
+  await p.waitForFrame(`document.querySelector('#pick').options.length === 0`)
+  await run(`$('[data-mode="build"]').click()`)
+  assert.ok(await run(`return !$('#workshop').hidden && !$('#workshop').closest('aside').hidden && $('#build').hidden && $('#workshop').textContent.includes('of 4096')`))
+  await p.close()
+})
+
+await test('3D Builds: preserve scene units on first import and compare decimal machine dimensions', async () => {
+  const id = idOf(canvi(['new', 'model', '--title', 'Scale']))
+  const scene = { unit: 'm', parts: [], setting: [{ name: 'Person', person: true, heightMM: 1700, path: [[0,0,0],[1,0,0]] }] }
+  file('scale/project/model.json', JSON.stringify(scene))
+  canvi(['publish', join(tmp, 'scale'), '--id', id])
+  const p = await browser.open(url + '/a/' + id)
+  await p.waitForFrame(`!document.querySelector('#add').hidden`)
+  const triangle = x => `solid part\nfacet normal 0 0 1 outer loop vertex 0 0 0 vertex ${x} 0 0 vertex 0 ${x} 0 endloop endfacet\nendsolid part`
+  const send = (data, unit = 'mm') => p.frame(`(() => {
+    const d = new DataTransfer(), files = document.querySelector('#files')
+    document.querySelector('#inputUnit').value = '${unit}'
+    d.items.add(new File([Uint8Array.from(atob('${Buffer.from(data).toString('base64')}'), c => c.charCodeAt(0))], 'Part.stl'))
+    files.files = d.files; files.dispatchEvent(new Event('change'))
+  })()`)
+  const invalid = Buffer.alloc(134)
+  invalid.writeUInt32LE(1, 80)
+  ;[0,0,0,1,1,1,2,2,2].forEach((x, i) => invalid.writeFloatLE(x, 96 + 4*i))
+  for (const data of [invalid, triangle(1).replace('vertex 1 0 0', 'vertex 0 2 0')]) {
+    await send(data)
+    await p.waitForFrame(`!document.querySelector('#add').disabled && document.querySelector('#error').textContent.includes('Invalid STL')`)
+    assert.match(canvi(['log', id]), /^v2\s/)
+  }
+  await send(triangle(.1))
+  await p.waitForFrame(`document.querySelector('#pick').options.length === 1`)
+  const saved = JSON.parse(canvi(['get', id, 'project/model.json']))
+  assert.equal(saved.unit, 'm')
+  assert.equal(saved.parts[0].unit, 'mm')
+  assert.deepEqual(saved.setting, scene.setting)
+  for (const [scale, x] of [[1,.1],[1000,.0001],[1,.1000001]]) {
+    const line = await p.frame(`(() => {
+      const part = mesh(new TextEncoder().encode(${JSON.stringify(triangle(x))}).buffer, ${scale})
+      return checkMachine({name:'Shop',source:'Profile',volume:[.1,.1,1]}, [part]).join(' ')
+    })()`)
+    assert.match(line, x > .1 ? /exceeds box/ : /fits upright/)
+  }
+  for (const [start, end, limit] of [[10,10.1,.1],[10,10.100001,.1],[1e8,1e8 + 10,9]]) {
+    const text = triangle(.1).replace('vertex 0 0 0', 'vertex ' + start + ' 0 0')
+      .replace('vertex 0.1 0 0', 'vertex ' + end + ' 0 0').replace('vertex 0 0.1 0', 'vertex ' + start + ' 0.1 1')
+    const line = await p.frame(`(() => {
+      const part = mesh(new TextEncoder().encode(${JSON.stringify(text)}).buffer, 1)
+      return checkMachine({name:'Shop',source:'Profile',volume:[${limit},.1,1]}, [part]).join(' ')
+    })()`)
+    assert.match(line, end === 10.1 ? /fits upright/ : /exceeds box/)
+  }
+  const displaced = 'v 100000000 0 0\nv 100000010 0 0\nv 100000000 1 0\nf 1 2 3'
+  assert.equal(await p.frame(`importMesh(new File([${JSON.stringify(displaced)}], 'large.obj')).then(async ([p]) => mesh(await p.blob.arrayBuffer(), 1).size[0])`), 10)
+  await p.frame(`document.querySelector('#parts').click()`)
+  const snapshot = () => p.frame(`document.querySelector('canvas').toDataURL()`)
+  const stable = await snapshot()
+  saved.parts[0].offset = [100,0,0]
+  saved.parts[0].name = 'Updated'
+  file('scale/project/model.json', JSON.stringify(saved))
+  canvi(['publish', join(tmp, 'scale'), '--id', id])
+  await p.waitForFrame(`document.querySelector('#pick option')?.textContent === 'Updated'`)
+  await p.frame(`document.querySelector('#parts').click()`)
+  await p.frame(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`)
+  assert.ok(await snapshot() === stable, 'unknown manifest fields must not move a part')
+  await p.close()
+})
+
+await test('3D Builds: import compressed 3MF components and OBJ, export in mm, reject a bad batch', async () => {
+  const { crc32, deflateRawSync } = await import('node:zlib')
+  // Construct a compressed package independently of the browser's stored ZIP writer.
+  function fixture(model) {
+    const local = [], central = []
+    let offset = 0
+    for (const [path, body] of Object.entries({
+      '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>',
+      '_rels/.rels': '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Target="/3D/test.model" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>',
+      '3D/test.model': model
+    })) {
+      const name = Buffer.from(path), data = deflateRawSync(body), header = Buffer.alloc(30), entry = Buffer.alloc(46)
+      header.writeUInt32LE(0x04034b50); header.writeUInt16LE(20, 4); header.writeUInt16LE(8, 8)
+      header.writeUInt32LE(crc32(body), 14); header.writeUInt32LE(data.length, 18)
+      header.writeUInt32LE(Buffer.byteLength(body), 22); header.writeUInt16LE(name.length, 26)
+      entry.writeUInt32LE(0x02014b50); header.copy(entry, 6, 4); entry.writeUInt32LE(offset, 42)
+      local.push(header, name, data); central.push(entry, name)
+      offset += header.length + name.length + data.length
+    }
+    const end = Buffer.alloc(22), directory = Buffer.concat(central)
+    end.writeUInt32LE(0x06054b50); end.writeUInt16LE(3, 8); end.writeUInt16LE(3, 10)
+    end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16)
+    return Buffer.concat([...local, directory, end]).toString('base64')
+  }
+  const xml = `<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" unit="meter"><resources>
+    <object id="1" name="A &amp; B"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices>
+    <triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>
+    <object id="2"><components><component objectid="1" transform="1 0 0 0 1 0 0 0 1 2 3 4"/></components></object>
+    </resources><build><item objectid="2" transform="0 1 0 -1 0 0 0 0 1 10 0 0"/><item objectid="1"/></build></model>`
+  const id = idOf(canvi(['new', 'model', '--title', 'Formats'])), p = await browser.open(url + '/a/' + id)
+  await p.waitForFrame(`!document.querySelector('#add').hidden`)
+  const obj = 'v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf -4 -3 -2 -1'
+  const send = (model, extra = true) => p.frame(`(() => {
+    const d = new DataTransfer(), files = document.querySelector('#files')
+    if (${extra}) d.items.add(new File([${JSON.stringify(obj)}], 'Plate.obj'))
+    d.items.add(new File([Uint8Array.from(atob('${fixture(model)}'), c => c.charCodeAt(0))], 'Parts.3mf'))
+    files.files = d.files; files.dispatchEvent(new Event('change'))
+  })()`)
+  await send(xml.replace('component objectid="1"', 'component objectid="2"'))
+  await p.waitForFrame(`!document.querySelector('#error').hidden && !document.querySelector('#add').disabled`)
+  assert.match(canvi(['log', id]), /^v1\s/)
+  await send(xml.replace('<item objectid="1"/>', '<item objectid="1" printable="false"/>'), false)
+  await p.waitForFrame(`!document.querySelector('#add').disabled && document.querySelector('#error').textContent.includes('nonprintable')`)
+  assert.match(canvi(['log', id]), /^v1\s/)
+  const placements = n => xml.replace('<item objectid="1"/>', '').replace(/<component [^>]+\/>/, '<component objectid="1"/>'.repeat(n))
+  await send(placements(49), false)
+  await p.waitForFrame(`!document.querySelector('#add').disabled && document.querySelector('#error').textContent.includes('48 component references')`)
+  assert.match(canvi(['log', id]), /^v1\s/)
+  assert.equal(await p.frame(`importMesh(new File([Uint8Array.from(atob('${fixture(placements(48))}'), c => c.charCodeAt(0))], 'max.3mf')).then(result => result.length)`), 48)
+  await send(placements(48))
+  await p.waitForFrame(`!document.querySelector('#add').disabled && document.querySelector('#error').textContent.includes('48 meshes')`)
+  assert.match(canvi(['log', id]), /^v1\s/)
+  await send(xml)
+  await p.waitForFrame(`document.querySelector('#pick').options.length === 3`)
+  const dir = join(tmp, 'package-downloads'), path = join(dir, 'assembly.3mf')
+  mkdirSync(dir); await p.downloads(dir)
+  await p.frame(`document.querySelector('#parts').click(); document.querySelector('#package').click()`)
+  await until('3MF assembly', async () => existsSync(path))
+  const zip = readFileSync(path)
+  await p.frame(`document.querySelector('#bundle').click()`)
+  await until('converted part packet', async () => existsSync(join(dir, 'part-1.zip')))
+  const packet = entries(readFileSync(join(dir, 'part-1.zip')))
+  assert.equal(Object.keys(packet).filter(name => name.endsWith('.stl')).length, 1)
+  assert.match(String(packet['notes.txt']), /STL units mm/)
+  assert.equal(zip.readUInt32LE(), 0x04034b50)
+  assert.equal(zip.readUInt16LE(zip.length - 12), 3)
+  assert.deepEqual(await p.frame(`(async () => {
+    const file = new File([Uint8Array.from(atob('${zip.toString('base64')}'), c => c.charCodeAt(0))], 'output.3mf')
+    return Promise.all((await importMesh(file)).map(async ({name, blob}) => {
+      const part = mesh(await blob.arrayBuffer(), 1)
+      return [name, part.lo, part.hi, part.v.length / 9]
+    }))
+  })()`), [['Plate', [0,0,0], [1,1,0], 2], ['A & B', [6000,2000,4000], [7000,3000,4000], 1], ['A & B', [0,0,0], [1000,1000,0], 1]])
+  await p.close()
+})
+
+await test('Data: filter, sort, chart and export imported rows across versions', async () => {
+  const id = idOf(canvi(['new', 'data', '--title', 'Orders']))
+  const p = await browser.open(url + '/a/' + id)
+  const run = code => p.frame(`(() => { const $ = s => document.querySelector(s); ${code} })()`)
+  const upload = (name, text) => run(`const d = new DataTransfer(); d.items.add(new File([${JSON.stringify(text)}], '${name}')); $('#file').files = d.files; $('#file').dispatchEvent(new Event('change'))`)
+  await p.waitForFrame(`!document.querySelector('#import').hidden`)
+  await upload('items.csv', '=Item,Quantity,Code\r\n"Kiwi, ""green""",12,001\r\n"Kiwi\nfruit",2,002\r\n\t=1+1,3,003\r\n')
+  await p.waitForFrame(`document.querySelectorAll('tbody tr').length === 3`)
+  const saved = JSON.parse(canvi(['get', id, 'project/data.json']))
+  assert.deepEqual(saved[1], ['Kiwi, "green"', '12', '001'])
+  assert.equal(saved[2][0], 'Kiwi\nfruit')
+  await run(`$('th:nth-child(2) button').click(); $('#query').value = 'kiwi'; $('#query').dispatchEvent(new Event('input'))`)
+  assert.equal(await run(`return $('tbody td:nth-child(2)').textContent`), '2')
+  assert.equal(await run(`return $('#stats strong').textContent`), '7')
+  assert.equal(await run(`return document.querySelectorAll('#bars i').length`), 24)
+  const dir = join(tmp, 'data-downloads')
+  mkdirSync(dir); await p.downloads(dir)
+  await run(`$('#query').value = '=1'; $('#query').dispatchEvent(new Event('input')); $('#export').click()`)
+  await until('filtered CSV', async () => existsSync(join(dir, 'selection.csv')))
+  assert.equal(readFileSync(join(dir, 'selection.csv'), 'utf8'), `"'=Item","Quantity","Code"\r\n"'\t=1+1","3","003"\r\n`)
+  await upload('invalid.csv', 'Name,Count\n"unclosed,1')
+  await p.waitForFrame(`document.querySelector('#alert').textContent.includes('quoted')`)
+  assert.match(canvi(['log', id]), /^v2\s/)
+  await run(`const d = new DataTransfer(); d.items.add(new File([JSON.stringify(Array(50001).fill({}))], 'many.json')); $('#file').files = d.files; $('#file').dispatchEvent(new Event('change'))`)
+  await p.waitForFrame(`document.querySelector('#alert').textContent.includes('50,000')`)
+  await upload('items.json', '[{"Name":"<img src=x>","Count":4},{"Name":"Apple","Count":6}]')
+  await p.waitForFrame(`document.querySelector('tbody td')?.textContent === '<img src=x>'`)
+  await run(`$('th button').click()`)
+  assert.equal(await run(`return !$('#alert').textContent && !$('img') && $('#groups span').textContent`), '<img src=x>')
+  await p.waitFor(`document.querySelector('[title=Versions]').value === '3'`)
+  await p.eval(`const v = document.querySelector('[title=Versions]'); v.value = '2'; v.dispatchEvent(new Event('change'))`)
+  await p.waitForFrame(`document.querySelectorAll('tbody tr').length === 3 && document.querySelector('#replace').hidden`)
+  canvi(['share', id, '--access', 'tailnet'])
+  const guest = await browser.open(url + '/a/' + id, { 'X-Dev-User': 'guest@test' })
+  await guest.waitForFrame(`document.querySelectorAll('tbody tr').length === 2 && document.querySelector('#replace').hidden`)
+  assert.deepEqual(p.logs.filter(l => l.includes('EXCEPTION')), [])
+  await guest.close(); await p.close()
+  const q = await browser.open(url + '/a/' + id)
+  await q.waitForFrame(`document.querySelectorAll('tbody tr').length === 2`)
+  await q.frame(`(() => {
+    const d = new DataTransfer(), input = document.querySelector('#file')
+    d.items.add(new File(['[["Sample"],[1000000000000000],[0.01],[-1000000000000000]]'], 'sample.json'))
+    input.files = d.files; input.dispatchEvent(new Event('change'))
+  })()`)
+  await q.waitForFrame(`document.querySelectorAll('tbody tr').length === 3`)
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await q.frame(`document.querySelector('#stats strong').textContent`), '0.0033333')
+    await q.frame(`document.querySelector('th button').click()`)
+  }
+  await q.close()
+})
+
 await test('whiteboard: shapes are documents; drawn by an agent, moved by a person', async () => {
   const id = idOf(canvi(['new', 'whiteboard', '--title', 'Request path']))
   canvi(['doc', 'load', id, 'shapes', file('shapes.json', JSON.stringify({
@@ -1102,7 +1787,7 @@ await test('the shell: the sidebar filters and creates, items on screen are prev
   for (const k of 'canvi') await p.key(k)
   assert.equal(await p.eval(`keys + ':' + document.activeElement.tagName`), 'canvi:BODY')
   await p.eval(`[...document.querySelectorAll('.side .menu a')].find(a => a.textContent.startsWith('Sheet')).click()`)
-  await p.waitFor(`document.querySelector('h1').textContent === 'Sheet' && document.querySelectorAll('.item').length > 0 && [...document.querySelectorAll('.item .dim')].every(s => s.textContent.startsWith('sheet'))`)
+  await p.waitFor(`document.querySelector('h1').textContent === 'Sheets' && document.querySelectorAll('.item').length > 0 && [...document.querySelectorAll('.item .dim')].every(s => s.textContent.startsWith('sheet'))`)
   // The one sheet is shown as itself, without its toolbar, and cannot be written through the preview.
   await p.waitForFrame(`document.querySelectorAll('tbody tr').length > 0 && getComputedStyle(document.getElementById('bar')).display === 'none'`)
   await p.frame(`void canvi.use('db').then(db => db.collection('rows').doc('x').set({ a: 'from a preview' })).catch(e => (window.refused = e.code))`)

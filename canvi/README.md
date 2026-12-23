@@ -22,11 +22,14 @@ Nine things, and everything else is made of them:
 | **Token** | a signed, expiring address under which one version's files are served |
 | **Sub** | which agent session last published, so comments know where to go |
 
-Five types ship with it. Each is a page of its own, using the same API as any
+Seven types ship with it. Each is a page of its own, using the same API as any
 published page: `design` (artboards, edited in place), `slides` (the design
 editor with a `base` file and its own instructions, nothing else), `doc` (one
 HTML fragment, written in place in a rich-text editor), `sheet` and `whiteboard` (rows and shapes kept
-as Docs, so several people edit at once).
+as Docs, so several people edit at once), `data` (a versioned table) and
+`model` (a versioned assembly, guide and scene). The last two store files
+under `project/`. See [Data](types/data/SKILL.md) and
+[3D Builds](types/model/SKILL.md) for limits and examples.
 
 **New > Do** starts an ordinary page in Pages. Its editors can open **Code**,
 change index.html and press **Save and run**. This makes a new version and
@@ -96,7 +99,7 @@ shows. The gallery asks for fifty.
     site.go     read-only static document/sheet sites and ordinary page bundles
     export.go   safe bundle extraction and non-forced GitHub Pages publishing
     backup.go   fleet backup command, with its script embedded in the binary
-    types/      built-in types: design, slides, doc, sheet, whiteboard
+    types/      built-in types: design, slides, doc, sheet, data, whiteboard, model
     skills/     how an agent uses it, and how one sets it up (`canvi skill`,
                 `canvi skill deploy`)
     test/       end-to-end tests
