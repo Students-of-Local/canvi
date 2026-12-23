@@ -2,7 +2,7 @@
 // command line the way an agent would, and open the real pages in headless
 // Chromium the way a person would. Nothing is mocked except the `t3` command.
 //
-//   go build -o canvi . && node test/e2e.mjs
+//   cargo build --locked --release && node test/e2e.mjs
 
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, symlinkSync, rmSync, readdirSync, cpSync } from 'node:fs'
@@ -13,7 +13,8 @@ import assert from 'node:assert/strict'
 import { get, createServer } from 'node:http'
 import { launch } from './browser.mjs'
 
-const bin = join(dirname(fileURLToPath(import.meta.url)), '..', 'canvi')
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const bin = process.env.CANVI_TEST_BIN || join(root, 'target', 'release', 'canvi')
 const tmp = mkdtempSync(join(tmpdir(), 'canvi-e2e-'))
 const port = 20000 + Math.floor(Math.random() * 20000), url = `http://127.0.0.1:${port}`
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -535,11 +536,20 @@ await test('the skills ship inside the binary, and install.sh sets a machine up 
     writeFileSync(join(stubs, name), `#!/bin/sh\necho "${name} $*" >> "${stubs}/log"\n${does}\nexit 0\n`, { mode: 0o755 })
   const install = (...args) => {
     cpSync(bin, join(home, '.local/bin/canvi.new')) // a build put there is used; nothing is downloaded
-    const r = spawnSync('bash', [join(dirname(bin), '..', 'install.sh'), ...args], { encoding: 'utf8', env: { PATH: `${stubs}:${process.env.PATH}`, HOME: home } })
+    const r = spawnSync('bash', [join(root, '..', 'install.sh'), ...args], { encoding: 'utf8', env: { PATH: `${stubs}:${process.env.PATH}`, HOME: home } })
     assert.equal(r.status, 0, r.stderr)
     return r.stdout
   }
-  assert.equal(spawnSync('bash', [join(dirname(bin), '..', 'install.sh')], { env: { PATH: process.env.PATH, HOME: home } }).status, 2) // nothing to go on yet
+  assert.equal(spawnSync('bash', [join(root, '..', 'install.sh')], { env: { PATH: process.env.PATH, HOME: home } }).status, 2) // nothing to go on yet
+  // A failed private download cannot leave a partly written binary for the next run.
+  writeFileSync(join(stubs, 'gh'), `#!/bin/bash
+test "$1 $2 $3 $4" = 'release download --repo Students-of-Local/canvi' || exit 9
+echo partial > "$8/$6"
+exit 8
+`, { mode: 0o755 })
+  const failed = spawnSync('bash', [join(root, '..', 'install.sh'), url], { env: { PATH: `${stubs}:${process.env.PATH}`, HOME: home } })
+  assert.equal(failed.status, 8)
+  assert.deepEqual(readdirSync(join(home, '.local/bin')), [])
   // As a machine that uses the canvas, twice over, then as an update with nothing said.
   for (const args of [[url], [url], []]) assert.match(install(...args), /ok +server reachable/)
   assert.match(read('.claude/skills/canvi/SKILL.md'), /canvi publish/)
@@ -889,6 +899,7 @@ await test('slides: a long deck opens on its first slide, and artboards too smal
   await p.until('the canvas at phone width', async () => { const f = await first(); return f && f[2] === 390 && f[1] > 300 }) // the view follows the screen until it is moved
   const [left, width, screen] = await first()
   assert.ok(left >= 0 && width > screen * 0.8 && left + width <= screen, `the first slide fills the phone: ${left} ${width} ${screen}`)
+  assert.deepEqual(await p.frame(`Array.from(document.querySelectorAll('.board .label span'), s => s.textContent)`), names.map((_, i) => 'Slide ' + (i + 1)))
   assert.equal(await p.frame(`getComputedStyle(document.querySelector('.label')).display`), 'flex')
   await p.frame(`document.getElementById('fit').click()`) // Fit still shows everything
   assert.ok((await first())[1] < 48)
@@ -1040,6 +1051,11 @@ function entries(zip) {
   }
   return files
 }
+
+await test('3D Builds: breadboard connectivity, placement, replay and persistence', async () => {
+  const { breadboard } = await import('./breadboard.mjs')
+  await breadboard({ browser, url, canvi, idOf })
+})
 
 await test('3D Builds: real uploads, live parts, lighting, steps, stress, downloads and history', async () => {
   const p = await browser.open(url + '/?type=model')
@@ -2347,7 +2363,7 @@ await test('Do: focus on a measurement, edit, inspect the calculation and return
   const p = await startDo('experiment')
   await p.waitForFrame(`!!document.querySelector('#dose')?.textContent`)
   for (const width of [1280, 390]) {
-    await p.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 })
+    await p.resize(width, 844)
     await p.waitForFrame(width === 390 ? 'innerWidth === 390' : 'innerWidth > 900')
     await p.frame(`$('preset').selectedIndex = 0; choose()`)
     await p.waitForFrame(`!!result && !$('bench').hidden && !$('panel').open`)

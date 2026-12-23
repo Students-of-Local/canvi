@@ -89,16 +89,16 @@ for in names first and then in what the artifacts say, and with `limit` and
 `offset` it hands out one page at a time along with the counts a sidebar
 shows. The gallery asks for fifty.
 
-    store.go    the nine things, on disk as files
-    server.go   the HTTP API, access rules, and the sandbox headers
-    cli.go      the command line, and `canvi node`
+    src/store.rs    versions, blobs, documents, event delivery and access tokens
+    src/server.rs   the HTTP API, access rules and sandbox headers
+    src/cli.rs      command parsing, document access and backup
+    src/cli/        publishing, static site extraction, Pages and T3 delivery
+    src/chat.rs     private machine sessions and node discovery
+    src/site.rs     read-only document, sheet and page bundles
+    build.rs        embedded asset index and build fingerprint
     web/        the gallery and viewer (shell.js), the page runtime (rt.js), the
                 look shared with the editors and any page that wants it (kit.css),
                 and the library a page draws itself with when saved (shot.js)
-    chat.go     owner-private machine sessions, node discovery and T3 delivery
-    site.go     read-only static document/sheet sites and ordinary page bundles
-    export.go   safe bundle extraction and non-forced GitHub Pages publishing
-    backup.go   fleet backup command, with its script embedded in the binary
     types/      built-in types: design, slides, doc, sheet, data, whiteboard, model
     skills/     how an agent uses it, and how one sets it up (`canvi skill`,
                 `canvi skill deploy`)
@@ -106,7 +106,8 @@ shows. The gallery asks for fifty.
 
 ## Run it
 
-    go build -o canvi .                       # Go 1.25+, standard library only
+    cargo build --locked --release  # Rust 1.93+
+    export PATH="$PWD/target/release:$PATH"
 
 On the machine that will host it:
 
@@ -266,7 +267,7 @@ the agent reads comments with `canvi comment ls`.
 - There are no quotas beyond per-file (16 MB), per-version (512 files) and
   per-document (1 MB) limits, and five minutes to send a request.
 
-### The review of December 2026
+### Review of the Go implementation in December 2026
 
 Four agent sessions (pi, on a local Kimi K3.1) attacked it at once, each with
 a copy of the source and a server of its own: the network edge, access
@@ -295,11 +296,15 @@ Not tested: browsers other than Chromium, a real `tailscale serve` in front
 
 ## Tests
 
-    go build -o canvi . && node test/e2e.mjs      # needs Node 22+ and chromium
+    cargo test --locked
+    cargo build --locked --release
+    node test/breadboard-unit.mjs
+    node test/e2e.mjs  # Node 22+ and Chromium
 
-There are no unit tests. Every one of the 60 tests starts the real server, drives it with
-the real command line as an agent would, and opens real pages in headless
-Chromium as a person would. Only the `t3` command is replaced by a stub.
+The tests use disposable directories and a local server. The browser suite
+uses the release binary by default. Set `CANVI_TEST_BIN` for a different build.
+The migration check opens one disposable store in Go, then Rust, then Go.
+Run `node test/compat.mjs /path/to/original/canvi` to check both directions.
 
 ## Notices
 

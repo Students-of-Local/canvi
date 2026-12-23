@@ -19,14 +19,19 @@ Check these before you install, and tell the person plainly if one is not:
 - **MagicDNS** and **HTTPS certificates** are on for the tailnet. Only an admin
   can turn them on, at https://login.tailscale.com/admin/dns. Without them the
   host has no name to serve under and `install.sh server` stops and says so.
-- The host is Linux with systemd, stays on, and has `curl`. Any other machine
+- The host is Linux with systemd and stays on. Any other machine
   may be Linux (x86-64 or arm64) or an Apple-silicon Mac.
+
+Use a checkout of `Students-of-Local/canvi`. Downloading a release requires
+an already authenticated GitHub CLI with read access to this private repository.
+For source builds, stage the compiled program as `~/.local/bin/canvi.new`
+as described in the repository README. Run the commands from the checkout.
 
 ## 1. The host
 
 On the machine that will host the canvas:
 
-    curl -fsSL https://raw.githubusercontent.com/sybil-solutions/canvi/main/install.sh | bash -s -- server
+    ./install.sh server
 
 It installs the command, runs `canvi serve` as a user service listening on
 loopback, puts it behind `tailscale serve` on port 8443, and ends by printing
@@ -39,7 +44,7 @@ run `loginctl enable-linger` for that user.
 On each machine where a person or an agent will use the canvas, with the
 address the host printed:
 
-    curl -fsSL https://raw.githubusercontent.com/sybil-solutions/canvi/main/install.sh | bash -s -- https://HOST.TAILNET.ts.net:8443
+    ./install.sh https://HOST.TAILNET.ts.net:8443
 
 This installs the command, both skills in every agent harness it finds, and a
 short rule in each harness's instructions file saying that Canvi is the canvas.

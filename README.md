@@ -5,8 +5,8 @@ decks, documents, sheets, datasets, whiteboards and 3D builds with one command. 
 link in a browser, comment, and edit by hand. Comments go back to the agent
 session that published.
 
-It is one Go binary with no dependencies, one folder of data, and no accounts:
-your Tailscale identity is your login.
+The Rust binary contains the server, CLI and browser assets. Canvi stores
+its data in one folder and uses your Tailscale identity for login.
 
 ## What it does
 
@@ -26,7 +26,10 @@ your Tailscale identity is your login.
 - **3D Builds** opens STL, OBJ and 3MF geometry. Select, measure and isolate
   parts, preview a scene, follow an agent's progress and step through assembly.
   [The model format](canvi/types/model/SKILL.md) describes the guide,
-  lighting, motion and engineering estimates.
+  lighting, motion and engineering estimates. In **Breadboard**, select a
+  socket to trace the connected holes, bridge a gap with a jumper and replay
+  the placements. The diagram shows ideal connections on a split-rail board.
+  Check the markings and continuity of your own board before using it.
 - **Comments that reach the agent.** Point at something on the page, write a
   comment, press **Send to agent**. It arrives in the agent session that
   published the page, as that session's next turn.
@@ -70,14 +73,24 @@ your Tailscale identity is your login.
 
 ## Set it up
 
+Use a checkout of the private repository. The GitHub CLI must already have
+read access to download release binaries. To build from source, use Rust
+1.93 or newer and stage the binary before running the installer.
+
+    gh repo clone Students-of-Local/canvi
+    cd canvi
+    cargo build --locked --release --manifest-path canvi/Cargo.toml
+    install -d ~/.local/bin
+    install -m 755 canvi/target/release/canvi ~/.local/bin/canvi.new
+
 You need a tailnet with MagicDNS and HTTPS certificates turned on. On the
 machine that will host the canvas (Linux with systemd):
 
-    curl -fsSL https://raw.githubusercontent.com/sybil-solutions/canvi/main/install.sh | bash -s -- server
+    ./install.sh server
 
 It prints the canvas's address. On every other machine, with that address:
 
-    curl -fsSL https://raw.githubusercontent.com/sybil-solutions/canvi/main/install.sh | bash -s -- https://HOST.TAILNET.ts.net:8443
+    ./install.sh https://HOST.TAILNET.ts.net:8443
 
 [`install.sh`](install.sh) puts the command in `~/.local/bin`, installs the
 skills in every agent harness it finds, writes one rule into each harness's
@@ -96,9 +109,9 @@ Then:
     canvi publish report.html --msg "First draft"
     # id: k3f9x2…   version: 1   url: https://HOST.TAILNET.ts.net:8443/a/k3f9x2…
 
-To build it yourself (Go 1.25 or newer, standard library only):
-`cd canvi && go build -o canvi .`. [`deploy.sh`](deploy.sh) builds from a
-checkout and installs on a list of your own machines over SSH.
+[`deploy.sh`](deploy.sh) builds for the selected machines from a checkout.
+For cross compilation, configure the Rust target, system linker and SDK for
+each platform, or set `CANVI_BIN_DIR` to a folder of unpacked release binaries.
 
 To try it on one machine with no tailnet, give it a stand-in identity:
 
@@ -149,7 +162,7 @@ The short version, with the detail in
 - A comment reaches an agent only when an editor sends it, quoted, with each
   line signed by the login that wrote it.
 
-In December 2026 it was tested by four attacking agent sessions, each with the
+In December 2026 the original Go implementation was tested by four attacking agent sessions, each with the
 source and a server of its own: the network edge, access control, the browser
 side, and the agent side. They reported 31 findings. Twenty-six are fixed, and
 every fix in the code but one has an end-to-end test (the exception is a five-minute
@@ -159,15 +172,20 @@ remain are limits of the design, written down under
 
 ## Tests
 
-    cd canvi && go build -o canvi . && node test/e2e.mjs      # needs Node 22+ and chromium
+    cd canvi
+    cargo test --locked
+    cargo build --locked --release
+    node test/breadboard-unit.mjs
+    node test/e2e.mjs  # Node 22+ and Chromium
 
-There are no unit tests. All 60 tests start the real server, drive it with the
-real command line as an agent would, and open real pages in headless Chromium
-as a person would. Only the `t3` command is replaced by a stub.
+The Rust tests use temporary stores. Browser tests start the real server and
+CLI with a test double for T3. Set `CHROME` to your Chromium executable.
+To test migration and rollback, run `node test/compat.mjs /path/to/old/canvi`
+with a trusted Go build. This creates its own disposable data directory.
 
 ## What is in this repository
 
-- [`canvi/`](canvi/) is the program: a small standard-library Go server and plain JavaScript.
+- [`canvi/`](canvi/) is the program: a Rust server and CLI with plain JavaScript editors.
   [`canvi/README.md`](canvi/README.md) explains how it is put together.
 - [`install.sh`](install.sh) sets one machine up; [`deploy.sh`](deploy.sh)
   builds from a checkout and does the same on a list of machines.
