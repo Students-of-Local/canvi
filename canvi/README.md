@@ -39,7 +39,10 @@ import. Mechanics exports time samples. Math lab uses numerical estimates for
 smooth functions. The media starters record a canvas in real time, without
 sound. Recording requires a browser with canvas capture and MediaRecorder.
 Clip input, edits and experiment results stay in that browser session unless
-downloaded. The Code button saves source, not running state.
+downloaded. The Code button saves source. In Research, publishing a new
+evidence.json alone offers to replace the references while keeping your
+current observations. Save a notebook before changing versions, editing
+the source or leaving the page.
 
 There is one HTTP API. The command line, the web page and the code inside a
 published page all use it and nothing else. Comments are docs in a

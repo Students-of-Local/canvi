@@ -27,6 +27,8 @@
 const video = document.createElement('video'), canvas = $('canvas'), ctx = canvas.getContext('2d')
 const statusLine = $('status'), controls = document.querySelectorAll('input,select,button')
 video.muted = video.playsInline = true
+const filters = 'filter' in ctx
+for (const option of $('look').options) option.disabled = !filters && option.value !== 'none'
 let playing = false
 function draw() {
   const w = canvas.width, h = canvas.height
@@ -38,9 +40,9 @@ function draw() {
     return
   }
   const z = +$('zoom').value
-  ctx.filter = $('look').value
+  if (filters) ctx.filter = $('look').value
   ctx.drawImage(video, (1-z)*w/2, (1-z)*h/2, w*z, h*z)
-  ctx.filter = 'none'
+  if (filters) ctx.filter = 'none'
   ctx.textAlign = 'center'
   ctx.font = '600 ' + Math.round(h / 16) + 'px system-ui'
   ctx.lineWidth = h / 96
@@ -103,7 +105,7 @@ async function play(save) {
   const a = +$('start').value, b = +$('end').value
   if (!$('options').reportValidity()) return
   if (a >= b || b - a > 60) return statusLine.textContent = 'Choose a selection between 0 and 60 seconds long.'
-  if ($('look').value !== 'none' && !('filter' in ctx)) return statusLine.textContent = 'This browser only supports Original.'
+  if ($('look').value !== 'none' && !filters) return statusLine.textContent = 'This browser only supports Original.'
   playing = true
   controls.forEach(el => el.disabled = save || el !== $('play'))
   $('play').textContent = save ? 'Play selection' : 'Pause'
@@ -112,14 +114,15 @@ async function play(save) {
     video.currentTime = a
     await wait('seeked')
     draw()
-    async function render() {
+    async function render(signal) {
+      signal?.addEventListener('abort', () => video.pause(), { once: true })
       await video.play()
       const begin = performance.now()
       while (playing && !video.ended && video.currentTime < b) {
         if (video.error || performance.now() - begin > (b - a + 3) * 1000) throw Error('Playback stalled. Try a different clip.')
         if (document.hidden) throw Error('Keep the window visible through export.')
         draw()
-        await new Promise(requestAnimationFrame)
+        await nextFrame(signal)
       }
     }
     if (save) await record(canvas, 'clip', render)

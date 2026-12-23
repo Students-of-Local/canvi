@@ -59,6 +59,17 @@ function compile(source) {
   if (k !== tokens.length) fail()
   return result
 }
+// Compare successive five-point stencils, starting at the graph's own resolution.
+function derivative(f, x, step) {
+  let last
+  for (let d = step; d >= step / 64 && d > 0; d /= 2) {
+    if (x + d === x || x - d === x) break
+    const slope = (f(x-2*d) - 8*f(x-d) + 8*f(x+d) - f(x+2*d)) / (12*d)
+    if (Number.isFinite(slope) && Number.isFinite(last) && Math.abs(slope - last) <= 1e-7 * Math.max(1, Math.abs(slope))) return slope
+    last = slope
+  }
+  return NaN
+}
 function calculate() {
   const now = performance.now()
   $('csv').disabled = true
@@ -67,7 +78,7 @@ function calculate() {
   $('values').textContent = ''
   try {
     const f = compile($('formula').value), a = +$('lo').value, b = +$('hi').value, x = +$('probe').value
-    const n = +$('mesh').value, h = (b - a) / n, d = Math.max(1, Math.abs(x)) * 1e-4
+    const n = +$('mesh').value, h = (b - a) / n
     if (!(a < b && x >= a && x <= b && a + h > a && b - h < b && Number.isFinite(h))) throw Error('Choose an increasing interval containing the evaluation point.')
     const samples = Float64Array.from({length: n + 1}, (_, i) => f(a + i*h))
     const sum = stride => {
@@ -75,7 +86,7 @@ function calculate() {
       for (let i = stride; i < n; i += stride) s += (i / stride % 2 ? 4 : 2) * samples[i]
       return s * (stride * h / 3)
     }
-    const integral = sum(1), coarse = sum(2), slope = (f(x-2*d) - 8*f(x-d) + 8*f(x+d) - f(x+2*d)) / (12*d)
+    const integral = sum(1), coarse = sum(2), slope = derivative(f, x, h)
     const min = Math.min(0, ...samples), max = Math.max(0, ...samples), span = max - min || 1
     if (![span, integral, coarse, f(x)].every(Number.isFinite)) throw Error('The function or its integral is undefined in this interval.')
     const X = t => 90 + (t - a) / (b - a) * 875, Y = y => 30 + (max - y) / span * 515
@@ -97,7 +108,7 @@ function calculate() {
     c.stroke()
     c.fillStyle = '#ffb783'
     c.beginPath(); c.arc(X(x), Y(f(x)), 7, 0, Math.PI * 2); c.fill()
-    $('values').textContent = ['f(' + x + ') ≈ ' + f(x).toPrecision(9), 'Derivative ≈ ' + (Number.isFinite(slope) ? slope.toPrecision(9) : 'undefined'),
+    $('values').textContent = ['f(' + x + ') ≈ ' + f(x).toPrecision(9), 'Derivative ≈ ' + (Number.isFinite(slope) ? slope.toPrecision(9) : 'unresolved'),
       'Integral ≈ ' + integral.toPrecision(10) + ' · half mesh ' + coarse.toPrecision(10), 'Absolute difference ' + Math.abs(integral - coarse).toExponential(3)].join('\n')
     $('status').textContent = 'Simpson integration · ' + n + ' intervals · ' + (performance.now() - now).toFixed(1) + ' ms'
     $('csv').onclick = () => download('samples.csv', new Blob(['x,y\n', Array.from(samples, (y, i) => [a + i*h, y].join(',')).join('\n')], {type: 'text/csv'}))

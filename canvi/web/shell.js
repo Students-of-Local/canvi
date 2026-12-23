@@ -427,7 +427,7 @@ function startDo(title) {
       go('/a/' + (fresh = id))
     } catch (e) {
       busy = cancel.disabled = false
-      if (creating && !e.status) {
+      if (creating && (!e.status || e.status >= 500 || e.status === 408)) {
         note.textContent = 'The server did not confirm creation. Check Recent before starting another page.'
       } else if (e.status === 409 && id) {
         fill(note, 'This page already has a version. ', $('a', { href: '/a/' + id, textContent: 'Open it' }))
@@ -478,7 +478,7 @@ async function editPage(id, base, run) {
 
 async function viewer(id) {
   let a = await api('GET', '/a/' + id)
-  let view, versions = [], threads = [], seen = 0, live = false, railOpen = false, railMode = 'comments', anchor = '', here = [], link = '', saving
+  let watching, view, versions = [], threads = [], seen = 0, live = false, railOpen = false, railMode = 'comments', anchor = '', here = [], link = '', saving
   let machines = [], chats = [], chatSession = null, chatUnread = 0
   const own = new Set() // versions this page wrote without asking for a reload
   const canEdit = () => a.role === 'edit' || a.role === 'owner'
@@ -497,6 +497,7 @@ async function viewer(id) {
     view = await api('GET', `/a/${id}/view` + (v ? '?v=' + v : ''))
     seen = view.v
     live = false
+    watching = null
     frame.src = view.src
     versions = await api('GET', `/a/${id}/v`)
     drawBar()
@@ -526,6 +527,9 @@ async function viewer(id) {
     live: () => void (live = true),
   })
   const unserve = serve(frame, bridge, m => {
+    // A plain page can keep unsaved inputs while a sibling file changes.
+    // The signal carries no content. Source or permission changes still reload.
+    if (m.canvi === 'watch-files' && !a.type) return void (watching = a.files?.['index.html']?.hash)
     if (m.canvi === 'open' && /^(https?|mailto):/.test(m.url)) return (link = String(m.url).slice(0, 2000)), drawBar()
     if (m.canvi === 'saved') return saved(m)
     if (m.canvi === 'picked') {
@@ -555,7 +559,10 @@ async function viewer(id) {
     if (view.v !== view.head) return // looking at an old version: leave it alone
     view.head = view.v = a.head
     if (live) post({ canvi: 'event', event: ev })
-    else if (!own.has(a.head)) load()
+    else if (watching && watching === a.files?.['index.html']?.hash && JSON.stringify(a.caps) === JSON.stringify(view.caps)) {
+      drawBar()
+      post({ canvi: 'files-changed' })
+    } else if (!own.has(a.head)) load()
   }
   stop = () => {
     events.close()

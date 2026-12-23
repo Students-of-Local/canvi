@@ -74,13 +74,12 @@ $('record').onclick = async () => {
   controls.forEach(el => el.disabled = true)
   $('status').textContent = 'Recording…'
   try {
-    await record(canvas, 'motion', async () => {
+    await record(canvas, 'motion', async signal => {
       const from = performance.now()
       let t = 0
       do {
-        if (document.hidden) throw Error('Keep the window visible through export.')
         draw(t)
-        await new Promise(requestAnimationFrame)
+        await nextFrame(signal)
         t = (performance.now() - from) / 1000 / duration()
       } while (t < 1)
     })
