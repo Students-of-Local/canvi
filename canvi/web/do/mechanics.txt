@@ -1,0 +1,108 @@
+<main>
+  <header><div><h1>Pendulum lab</h1><p>How does release angle affect the period?</p></div><button id="series">Export samples</button></header>
+  <div class="split">
+    <div class="panel">
+      <canvas id="motion" width="840" height="630" aria-label="Pendulum and angular displacement over six cycles"></canvas>
+      <div class="row"><button id="toggle">Play</button><input id="clock" type="range" aria-label="Time" value="0" min="0" max="1000"><output id="elapsed"></output></div>
+    </div>
+    <div class="panel">
+      <form id="settings">
+        <label>Length (m)<input id="length" type="number" value="1" min=".01" max="1000" step="any" required></label>
+        <label>Gravity (m/s²)<input id="gravity" type="number" value="9.81" min=".01" max="100" step="any" required></label>
+        <label>Release angle (°)<input id="angle" type="number" value="60" min=".1" max="175" step="any" required></label>
+        <label>Steps per small-angle period<input id="resolution" type="number" value="120" min="40" max="2000" required></label>
+        <button class="primary">Run experiment</button>
+      </form>
+      <p id="results" style="white-space:pre-line;font-variant-numeric:tabular-nums" role="status"></p>
+      <p class="muted">Point mass, rigid massless rod, no friction. Fourth-order Runge-Kutta integration, checked against the nonlinear period from the arithmetic-geometric mean. Energy error is relative to release.</p>
+    </div>
+  </div>
+  <h2>Compare trials</h2>
+  <div id="trials" style="overflow:auto"></div>
+</main>
+<script id="physics">
+// SI units. Measure the period between the first and fifth descending zero crossings.
+function pendulum(length, gravity, degrees, resolution) {
+  if (![length, gravity, degrees].every(Number.isFinite) || length < .01 || length > 1000 ||
+      gravity < .01 || gravity > 100 || degrees < .1 || degrees > 175 ||
+      !Number.isInteger(resolution) || resolution < 40 || resolution > 2000) throw Error('Parameters outside the lab range')
+  const initial = degrees * Math.PI / 180, small = 2 * Math.PI * Math.sqrt(length / gravity)
+  let a = 1, b = Math.cos(initial / 2)
+  for (let i = 0; i < 10; i++) [a, b] = [(a + b) / 2, Math.sqrt(a * b)]
+  const exact = small / a, dt = small / resolution, accel = x => -gravity / length * Math.sin(x)
+  const energy = (x, v) => 2 * gravity * length * Math.sin(x / 2) ** 2 + (length * v) ** 2 / 2
+  const E = energy(initial, 0), samples = [], crossings = []
+  let x = initial, v = 0, drift = 0
+  for (let i = 0; i <= Math.ceil(6 * exact / dt); i++) {
+    const e = energy(x, v)
+    samples.push([i * dt, x, v, e])
+    drift = Math.max(drift, Math.abs(e / E - 1))
+    const k1 = accel(x), v2 = v + dt * k1 / 2, k2 = accel(x + dt * v / 2)
+    const v3 = v + dt * k2 / 2, k3 = accel(x + dt * v2 / 2), v4 = v + dt * k3, k4 = accel(x + dt * v3)
+    const next = x + dt * (v + 2 * v2 + 2 * v3 + v4) / 6
+    if (x > 0 && next <= 0) crossings.push((i + x / (x - next)) * dt)
+    x = next
+    v += dt * (k1 + 2 * k2 + 2 * k3 + k4) / 6
+  }
+  const measured = (crossings[4] - crossings[0]) / 4
+  return { samples, exact, measured, drift, small, dt, error: Math.abs(measured / exact - 1) }
+}
+</script>
+<script>
+{
+  const c = $('motion').getContext('2d'), clock = $('clock'), keys = ['length','gravity','angle','resolution']
+  let run, frame, last
+  function draw() {
+    const {samples} = run, i = Math.round(+clock.value * (samples.length - 1) / 1000)
+    const [t, x] = samples[i], u = 420 + 179 * Math.sin(x), v = 197 + 179 * Math.cos(x)
+    $('elapsed').textContent = t.toFixed(2) + ' s'
+    c.clearRect(0, 0, 840, 630)
+    c.lineWidth = 3
+    c.strokeStyle = '#847f77'
+    c.beginPath(); c.arc(420, 197, 179, Math.PI / 2 - samples[0][1], Math.PI / 2 + samples[0][1]); c.stroke()
+    c.beginPath(); c.moveTo(420, 197); c.lineTo(u, v); c.stroke()
+    c.fillStyle = '#fc996e'
+    c.beginPath(); c.arc(u, v, 17, 0, Math.PI * 2); c.fill()
+    c.beginPath(); c.moveTo(32, 515); c.lineTo(808, 515); c.stroke()
+    c.strokeStyle = '#98d3fa'
+    c.beginPath()
+    for (let j = 0; j < samples.length; j++) c.lineTo(32 + 776 * j / (samples.length - 1), 515 - 82 * samples[j][1] / samples[0][1])
+    c.stroke()
+    const col = 32 + 776 * i / (samples.length - 1)
+    c.fillRect(col, 414, 3, 198)
+  }
+  function pause() { cancelAnimationFrame(frame); frame = null; $('toggle').textContent = 'Play' }
+  function play() {
+    if (frame) return pause()
+    if (+clock.value === 1000) clock.value = 0
+    const start = performance.now(), from = +clock.value
+    $('toggle').textContent = 'Pause'
+    const tick = now => {
+      clock.value = from + (now - start) / run.samples.at(-1)[0]
+      draw()
+      if (+clock.value === 1000) pause()
+      else frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+  }
+  function experiment() {
+    pause()
+    const args = keys.map(k => $(k).valueAsNumber)
+    run = pendulum(...args)
+    const {measured, exact, drift, small, error, dt} = run
+    const fmt = x => x.toPrecision(7) + ' s'
+    $('results').textContent = ['Measured   ' + fmt(measured), 'Theory   ' + fmt(exact), 'Small angle   ' + fmt(small), 'Time step   ' + fmt(dt), 'Period error   ' + error.toExponential(2), 'Max energy error   ' + drift.toExponential(2)].join('\n')
+    const row = document.createElement('p')
+    row.textContent = args[2] + '° · ' + args[0] + ' m · ' + args[1] + ' m/s² · ' + args[3] + ' steps · ' + fmt(measured) + (last ? ' · ' + ((measured / last - 1) * 100).toFixed(3) + '% vs previous' : '')
+    last = measured
+    $('trials').prepend(row)
+    $('series').onclick = () => download('pendulum.csv', new Blob(['length_m,gravity_m_s2,angle_deg,resolution,time_s,angle_rad,speed_rad_s,energy_J_kg\n', run.samples.map(s => args.concat(s).join(',')).join('\n')], { type: 'text/csv' }))
+    clock.value = 0
+    draw()
+  }
+  $('settings').onsubmit = e => { e.preventDefault(); experiment() }
+  $('toggle').onclick = play
+  clock.oninput = () => { pause(); draw() }
+  experiment()
+}
+</script>

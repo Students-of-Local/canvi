@@ -350,6 +350,9 @@ func (c *client) deliverChat(host, project, artifactID, path string, doc *Doc, a
 	sid := strings.TrimPrefix(path, "_chats/")
 	var b strings.Builder
 	fmt.Fprintf(&b, "[Canvi chat] A direct message from your user %s on %q.\nArtifact: %s (id %s)\nChat session: %s\n\n", t.Owner, artifact.Title, artifact.URL, artifactID, sid)
+	if artifact.Type == "model" {
+		fmt.Fprintf(&b, "For this 3D build, read the format with `canvi get model SKILL.md` and inspect `canvi get %s` before editing. Keep questions and reviews read-only. Only publish parts or progress for requested edits with publication approval. Respect any request to review first.\n", artifactID)
+	}
 	for i, m := range t.Msgs {
 		if i > 0 {
 			b.WriteString("\n---\n")

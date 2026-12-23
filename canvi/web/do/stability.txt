@@ -1,0 +1,267 @@
+<title>Stability lab</title>
+<style>
+#edges { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px }
+#edges button { padding: 7px 0; color: var(--muted) }
+#edges b { display: block; font-size: 17px; color: #eee }
+#edges [aria-pressed=true] { border-color: var(--accent); background: #163129; color: var(--accent) }
+#edges [aria-pressed=true] b { color: inherit }
+#balance { height: clamp(230px, 34vw, 375px) }
+#verdict { font-size: clamp(16px,2vw,22px); letter-spacing: -.02em; font-weight: 500 }
+#sweep { margin-left: auto }
+#settings input { padding: 7px }
+#trials > div { display: flex; gap: 12px; align-items: center; border-top: 1px solid var(--line); padding-top: 10px }
+#trials p { flex: 1 }
+#log { margin-top: 16px }
+#lean { flex: 1; padding: 0 }
+#controls label { flex: none }
+#angle { min-width: 5ch }
+</style>
+<main>
+  <header><div><h1>Stability lab</h1><p class="muted">Which edge tips first?</p></div><button id="sweep">Export angle sweep</button></header>
+  <div class="split">
+    <div class="panel">
+      <div id="edges" role="group" aria-label="Pivot edge and critical angle"></div>
+      <canvas id="balance" aria-label="Side view of a body leaning over the selected edge, with center of mass and gravity line"></canvas>
+      <div class="row" id="controls"><label for="lean">Lean</label><input type="range" id="lean" value="15" min="0" max="90" step=".1"><output id="angle"></output><button id="tip">At balance</button></div>
+      <div class="row"><button id="release">Release</button><span id="time" class="muted">Slow motion · ¼ speed</span></div>
+      <output id="verdict" role="status"></output>
+      <p id="torque"></p>
+      <p id="first" class="muted"></p>
+    </div>
+    <div class="panel">
+      <h2>Object and surface</h2>
+      <form id="settings">
+        <div class="row">
+          <label>Width (mm)<input id="width" type="number" value="120"></label>
+          <label>Depth (mm)<input id="depth" type="number" value="90"></label>
+        </div>
+        <div class="row">
+          <label>Height (mm)<input id="height" type="number" value="200"></label>
+          <label>Mass (kg)<input id="mass" type="number" value="1.2"></label>
+        </div>
+        <h2>Center of mass</h2>
+        <label>Above base (mm)<input id="rise" type="number" value="80"></label>
+        <div class="row">
+          <label>Right (mm)<input id="x" type="number" value="0"></label>
+          <label>Back (mm)<input id="y" type="number" value="10"></label>
+        </div>
+        <p class="muted">Offsets start at the base center. Use negative values for left and front.</p>
+        <label>Radius of gyration for release (mm)<input id="radius" type="number" value="60"></label>
+        <h2>Horizontal push from upright</h2>
+        <div class="row">
+          <label>Height (mm)<input id="push" type="number" value="160"></label>
+          <label>Static friction μ<input id="friction" type="number" value="0.45"></label>
+        </div>
+        <p id="pushResult"></p>
+        <div class="row"><button type="submit" id="keep" class="primary">Keep trial</button><button type="reset">Reset</button></div>
+      </form>
+    </div>
+  </div>
+  <div class="panel" id="log">
+    <h2>Compare trials</h2>
+    <div id="trials"><p class="muted">Keep a baseline, then change one input. Trials stay in this tab until reload.</p></div>
+    <details><summary>How the estimate works</summary>
+      <p>Lean rotates a rigid body about one edge on a hard, level surface without sliding. The outline shows the rectangular envelope. At balance the gravity line crosses the pivot. The critical angle is atan(edge distance / center height). Gravity is 9.81 m/s².</p>
+      <p>Release starts at rest. Enter the radius of gyration about the axis through the mass center parallel to the chosen pivot. The parallel-axis theorem gives the inertia at that pivot. Angular acceleration follows gravity torque divided by inertia. Playback ends at first contact. It assumes a fixed hinge throughout, even if a loose object could slip.</p>
+      <p>The separate push test starts upright. It compares weight × edge distance / push height with friction × weight. It ignores impact, flex, uneven contacts and motion after sliding. Check the actual contact area, mass distribution and friction independently. This cannot establish safety.</p>
+    </details>
+  </div>
+</main>
+<script id="physics">
+// Geometry in mm. Offsets are positive to the right and rear. Lean is
+// imposed about a fixed pivot. The static push check starts upright.
+function stability({ width, depth, height, mass, rise, x, y, push, friction }) {
+  const positive = n => Number.isFinite(n) && n >= 1e-6 && n <= 1e9
+  if (![width, depth, height, mass, rise, push].every(positive) ||
+      ![x, y, friction].every(Number.isFinite) || friction < 0 || friction > 100 ||
+      Math.abs(x) >= width / 2 || Math.abs(y) >= depth / 2 || rise > height || push > height) return
+  const weight = mass * 9.81
+  return [['Back', depth, y], ['Front', depth, -y], ['Right', width, x], ['Left', width, -x]].map(([name, base, offset]) => {
+    const arm = base / 2 - offset, angle = Math.atan2(arm, rise) * 180 / Math.PI
+    const tipN = weight * arm / push, slideN = friction * weight
+    function lean(degrees) {
+      if (!Number.isFinite(degrees) || degrees < 0 || degrees > 90) return
+      const a = degrees * Math.PI / 180, c = Math.cos(a), s = Math.sin(a)
+      const distance = degrees === angle ? 0 : arm * c - rise * s
+      return { distance, torque: weight * distance / 1000, elevation: arm * s + rise * c }
+    }
+    // Velocity Verlet, with time scaled to this body's gravitational
+    // timescale. Stop at the first floor contact. No impact model.
+    function release(degrees, radius) {
+      if (!positive(radius) || !lean(degrees)) return
+      const r = Math.hypot(arm, rise), k = 9810 / (radius ** 2 + r ** 2)
+      const dt = .005 / Math.sqrt(k * r)
+      const acceleration = a => k * (rise * Math.sin(a) - arm * Math.cos(a))
+      const path = [{ time: 0, degrees, speed: 0 }]
+      if (degrees === 0 || degrees === angle || degrees === 90) return path
+      let a = degrees * Math.PI / 180, speed = 0
+      for (let i = 1; i <= 10000; i++) {
+        const half = speed + acceleration(a) * dt / 2
+        const next = a + half * dt, stop = Math.max(0, Math.min(Math.PI / 2, next))
+        const step = stop === next ? dt : (stop - a) / half
+        speed += (acceleration(a) + acceleration(stop)) * step / 2
+        a = stop
+        path.push({ time: (i - 1) * dt + step, degrees: a * 180 / Math.PI, speed })
+        if (a === 0 || a === Math.PI / 2) return path
+      }
+    }
+    return { name, base, angle, tipN, slideN, lean, release }
+  })
+}
+</script>
+<script>
+{
+  const keys = [...$('settings').querySelectorAll('input')].map(input => {
+    input.step = 'any'
+    input.required = true
+    return input.id
+  })
+  const trials = [], buttons = []
+  let input, edges, choice = 0, degrees = 15
+  let frame
+  const fmt = n => +n.toPrecision(4)
+  const deg = n => +n.toFixed(2) + '°'
+  function draw() {
+    const canvas = $('balance'), w = canvas.clientWidth, h = canvas.clientHeight
+    if (!w || !h) return
+    canvas.width = w * 2
+    canvas.height = h * 2
+    if (!edges) return
+    const g = canvas.getContext('2d'), edge = edges[choice], pos = edge.lean(degrees)
+    const a = degrees * Math.PI / 180, extent = Math.hypot(edge.base, input.height)
+    const k = Math.min((w - 44) / (edge.base + input.height), (h - 55) / extent)
+    const pivot = (w + (edge.base - input.height) * k) / 2, ground = h - 32
+    g.scale(2, 2)
+    g.translate(pivot, ground)
+    function line(x, y, u, v, color) {
+      g.beginPath(); g.moveTo(x, y); g.lineTo(u, v); g.strokeStyle = color; g.stroke()
+    }
+    function dot(x, y, color) {
+      g.beginPath(); g.arc(x, y, 5, 0, Math.PI * 2); g.fillStyle = color; g.fill()
+    }
+    const mint = '#a2e9cb', gold = '#fac481', color = pos.distance < 0 ? gold : mint
+    g.lineWidth = 1.5
+    line(-pivot + 12, 0, w - pivot - 12, 0, '#65767b')
+    g.save()
+    g.strokeStyle = '#425461'; g.setLineDash([4, 5])
+    g.strokeRect(-edge.base * k, -input.height * k, edge.base * k, input.height * k)
+    g.restore()
+    g.save(); g.rotate(a)
+    g.fillStyle = '#588db742'; g.strokeStyle = '#8fbfea'
+    g.fillRect(-edge.base * k, -input.height * k, edge.base * k, input.height * k)
+    g.strokeRect(-edge.base * k, -input.height * k, edge.base * k, input.height * k)
+    g.restore()
+    const x = -pos.distance * k, y = -pos.elevation * k
+    g.setLineDash([4, 4]); line(x, y, x, 0, color); g.setLineDash([])
+    g.lineWidth = 3
+    line(x, 0, 0, 0, color)
+    dot(x, y, color); dot(0, 0, gold)
+    g.font = '12px system-ui'; g.textAlign = 'center'
+    const inside = q => Math.max(56 - pivot, Math.min(w - pivot - 56, q))
+    g.fillText(edge.name + ' pivot', inside(0), 20)
+    g.fillStyle = color; g.fillText('Center of mass', inside(x), y - 12)
+  }
+
+  function show() {
+    const e = edges[choice], pos = e.lean(degrees)
+    $('lean').value = degrees
+    $('angle').textContent = deg(degrees)
+    buttons.forEach((b, i) => {
+      b.ariaPressed = choice === i
+      b.querySelector('b').textContent = deg(edges[i].angle)
+    })
+    $('verdict').textContent = !pos.distance ? 'At balance' : pos.distance > 0 ? 'Gravity pulls it back' : 'Past the tipping point'
+    $('verdict').style.color = pos.distance < 0 ? '#fac481' : 'var(--accent)'
+    $('torque').textContent = e.name + ' edge · ' + fmt(Math.abs(pos.torque)) + ' N·m ' +
+      (pos.distance < 0 ? 'overturning' : 'restoring') + ' moment · ' + fmt(Math.abs(pos.distance)) + ' mm from pivot to gravity line'
+    const first = Math.min(...edges.map(edge => edge.angle))
+    $('first').textContent = 'Lowest tipping angle · ' + edges.filter(edge => edge.angle === first).map(edge => edge.name).join(', ') + ' at ' + deg(first)
+    const initial = Math.abs(e.tipN - e.slideN) < 1e-10 * e.tipN ? 'Same threshold' : e.tipN < e.slideN ? 'Tips first' : 'Slides first'
+    $('pushResult').textContent = initial + ' · tipping at ' + fmt(e.tipN) + ' N, sliding at ' + fmt(e.slideN) + ' N'
+    draw()
+  }
+  function pause() {
+    cancelAnimationFrame(frame)
+    frame = null
+    $('release').textContent = 'Release'
+    $('time').textContent = 'Slow motion · ¼ speed'
+  }
+  $('release').onclick = () => {
+    if (frame) return pause()
+    const path = edges[choice].release(degrees, input.radius)
+    if (!path) {
+      $('time').textContent = 'Check the radius and move away from exact balance.'
+      return
+    }
+    if (path.length === 1) {
+      $('time').textContent = 'At rest · change lean to release'
+      return
+    }
+    let i = 0
+    const start = performance.now()
+    $('release').textContent = 'Stop'
+    function tick(now) {
+      while (i + 1 < path.length && path[i + 1].time <= (now - start) / 4000) i++
+      degrees = path[i].degrees
+      show()
+      const last = i === path.length - 1
+      if (last) pause()
+      else frame = requestAnimationFrame(tick)
+      $('time').textContent = (last ? 'Contact · ' : '¼ speed · ') + fmt(path[i].time) + ' s · ' + fmt(Math.abs(path[i].speed)) + ' rad/s'
+    }
+    frame = requestAnimationFrame(tick)
+  }
+  function update() {
+    pause()
+    input = Object.fromEntries(keys.map(k => [k, $(k).valueAsNumber]))
+    edges = input.radius >= 1e-6 && input.radius <= 1e9 && stability(input)
+    for (const el of [...buttons, $('sweep'), $('tip'), $('keep'), $('lean'), $('release')]) el.disabled = !edges
+    if (edges) return show()
+    for (const b of buttons) b.querySelector('b').textContent = '…'
+    for (const id of ['torque', 'pushResult', 'first', 'angle']) $(id).textContent = ''
+    $('verdict').textContent = 'Use positive sizes, radius and mass, a center inside the base, heights within the object and nonnegative friction.'
+    draw()
+  }
+  for (let i = 0; i < 4; i++) {
+    const button = document.createElement('button')
+    button.append(['Back', 'Front', 'Right', 'Left'][i], document.createElement('b'))
+    button.onclick = () => { pause(); choice = i; show() }
+    $('edges').append(button)
+    buttons.push(button)
+  }
+  $('lean').oninput = () => { pause(); degrees = $('lean').valueAsNumber; show() }
+  $('tip').onclick = () => { pause(); degrees = edges[choice].angle; show() }
+  $('settings').oninput = update
+  $('settings').onreset = () => { pause(); choice = 0; degrees = 15; requestAnimationFrame(update) }
+  $('settings').onsubmit = event => {
+    event.preventDefault()
+    if (!edges) return
+    const trial = { input, choice, degrees }, edge = edges[choice]
+    if (!trials.length) $('trials').replaceChildren()
+    trials.push(trial)
+    const baseline = stability(trials[0].input)[choice], delta = edge.angle - baseline.angle
+    const row = document.createElement('div'), label = document.createElement('p'), restore = document.createElement('button')
+    label.textContent = 'Trial ' + trials.length + ' · ' + edge.name + ' · ' + deg(edge.angle) + ' · ' +
+      fmt(edge.tipN) + ' N to tip' + (trials.length === 1 ? ' · baseline' : ' · ' + (delta > 0 ? '+' : '') + deg(delta) + ' vs baseline at this edge')
+    restore.textContent = 'Restore'
+    restore.onclick = () => {
+      for (const k of keys) $(k).value = trial.input[k]
+      choice = trial.choice; degrees = trial.degrees; update()
+    }
+    row.append(label, restore)
+    $('trials').prepend(row)
+  }
+  $('sweep').onclick = () => {
+    const rows = ['trial,width_mm,depth_mm,height_mm,mass_kg,center_height_mm,right_mm,back_mm,radius_mm,push_height_mm,friction,edge,critical_deg,tip_N,slide_N,lean_deg,restoring_Nm']
+    for (const [i, trial] of [...trials, { input }].entries()) {
+      for (const edge of stability(trial.input)) for (let d = 0; d <= 90; d++) {
+        rows.push([i === trials.length ? 'current' : i + 1, ...keys.map(k => trial.input[k]), edge.name, edge.angle,
+          edge.tipN, edge.slideN, d, edge.lean(d).torque].join(','))
+      }
+    }
+    download('stability.csv', new Blob([rows.join('\n')], { type: 'text/csv' }))
+  }
+  new ResizeObserver(draw).observe($('balance'))
+  update()
+}
+</script>

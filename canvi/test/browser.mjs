@@ -90,7 +90,8 @@ export async function launch() {
       return r.result.value
     }
     // The artifact frame has an opaque origin, so Chromium runs it out of process.
-    const frameSession = () => [...sessions].find(([, t]) => t.type === 'iframe' && t.url.includes('/c/'))?.[0]
+    let frameURL
+    const frameSession = () => [...sessions].find(([, t]) => t.type === 'iframe' && (frameURL ? t.url === frameURL : t.url.includes('/c/')))?.[0]
     const until = async (what, fn, ms = 8000) => {
       for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(100)) {
         try {
@@ -103,6 +104,7 @@ export async function launch() {
     return {
       logs,
       eval: expr => evalIn(sessionId, expr),
+      useFrame: url => { frameURL = url },
       frame: async expr => evalIn(await until('the artifact frame', frameSession), expr),
       until,
       waitFor: (expr, ms) => until(expr, () => evalIn(sessionId, expr), ms),

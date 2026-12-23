@@ -1,0 +1,152 @@
+<title>Cellular lab</title>
+<style>
+#field { image-rendering: pixelated; aspect-ratio: 2; }
+#runs { display: grid; gap: 6px; max-height: 240px; overflow: auto; }
+#runs button { text-align: left; overflow-wrap: anywhere; }
+</style>
+<main>
+  <header><h1>Cellular lab</h1><div class="row"><button id="load">Open plan</button><button id="export">Save experiment</button></div></header>
+  <input id="file" type="file" accept=".json" hidden>
+  <div class="split">
+    <section class="panel">
+      <div class="row"><h2>128 × 64 cells</h2><output id="count"></output></div>
+      <canvas width="128" height="64" id="field" aria-label="Live cells in the current generation"></canvas>
+      <p class="muted">Live cells by generation, from the seed to the final step</p>
+      <canvas width="896" height="140" id="plot" aria-label="Cell counts across generations"></canvas>
+      <h2>Compare trials</h2>
+      <p class="muted">Choose a trial to replay it. Change one input and run again.</p>
+      <div id="runs"></div>
+    </section>
+    <form class="panel" id="plan">
+      <label>Experiment question<textarea id="question" maxlength="500">Which rule retains more live cells after 150 steps?</textarea></label>
+      <label>Update rule<select id="rule"><option>Life</option><option>HighLife</option><option>Seeds</option></select></label>
+      <div class="row">
+        <label>Seed<input id="seed" type="number" value="42" min="0" max="4294967295" required></label>
+        <label>Fill (%)<input id="fill" type="number" value="34" min="0" max="100" required></label>
+        <label>Steps<input id="steps" type="number" value="150" min="1" max="1000" required></label>
+      </div>
+      <div class="row"><button class="primary" id="run">Run trial</button><button type="button" id="sweep">Try all rules</button></div>
+      <p id="status" role="status" class="muted">Edges wrap. Trials use the same seed until you change it.</p>
+      <label>Observations<textarea rows="4" maxlength="4000" id="notes"></textarea></label>
+      <p class="muted">Save the plan, input values, counts and notes as JSON before leaving this page. Up to 30 trials.</p>
+    </form>
+  </div>
+</main>
+<script id="simulation">
+function simulate(seed, fill, steps, rule) {
+  const rules = { Life: [8, 12], HighLife: [72, 12], Seeds: [4, 0] }
+  if (!Object.hasOwn(rules, rule) || !Number.isInteger(seed) || seed < 0 || seed > 4294967295 ||
+      !Number.isInteger(fill) || fill < 0 || fill > 100 || !Number.isInteger(steps) || steps < 1 || steps > 1000) throw Error('Invalid trial inputs')
+  const masks = rules[rule], n = 8192, counts = [], frames = []
+  let a = new Uint8Array(n), b = a.slice(), state = seed
+  for (let i = 0; i < n; i++) {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0
+    a[i] = state < fill / 100 * 4294967296
+  }
+  for (let t = 0; t <= steps; t++) {
+    if (t % Math.ceil(steps / 90) === 0 || t === steps) frames.push([t, a.slice()])
+    let live = 0
+    for (let i = 0; i < n; i++) {
+      live += a[i]
+      const l = i & 127 ? i - 1 : i + 127, r = (i & 127) === 127 ? i - 127 : i + 1
+      const neighbors = a[l] + a[r] + a[l-128 & 8191] + a[i-128 & 8191] + a[r-128 & 8191] +
+                        a[l+128 & 8191] + a[i+128 & 8191] + a[r+128 & 8191]
+      b[i] = masks[a[i]] >> neighbors & 1
+    }
+    counts.push(live)
+    ;[a, b] = [b, a]
+  }
+  return { counts, frames }
+}
+</script>
+<script>
+const field = $('field').getContext('2d'), chart = $('plot').getContext('2d')
+const image = field.createImageData(128, 64)
+let trials = [], request
+function display({ counts, frames }, animate) {
+  cancelAnimationFrame(request)
+  const peak = Math.max(1, ...counts), start = performance.now()
+  function draw() {
+    const index = animate ? Math.min(frames.length - 1, Math.floor((performance.now() - start) / 32)) : frames.length - 1
+    const [t, cells] = frames[index]
+    for (let i = 0; i < cells.length; i++) {
+      image.data[4*i] = cells[i] ? 161 : 9
+      image.data[4*i+1] = cells[i] ? 233 : 13
+      image.data[4*i+2] = cells[i] ? 204 : 16
+      image.data[4*i+3] = 255
+    }
+    field.putImageData(image, 0, 0)
+    $('count').textContent = counts[t] + ' live · step ' + t
+    chart.clearRect(0, 0, 896, 140)
+    chart.beginPath()
+    for (let i = 0; i <= t; i++) chart.lineTo(896 * i / (counts.length - 1), 134 - 128 * counts[i] / peak)
+    chart.lineWidth = 3
+    chart.strokeStyle = '#a2e9cb'
+    chart.stroke()
+    if (index < frames.length - 1) request = requestAnimationFrame(draw)
+  }
+  draw()
+}
+const fields = ['seed', 'fill', 'steps', 'rule']
+const planned = () => fields.map(id => id === 'rule' ? $(id).value : $(id).valueAsNumber)
+const restore = inputs => fields.forEach((id, k) => $(id).value = inputs[k])
+function compare() {
+  $('runs').replaceChildren(...trials.map(({ inputs, counts }, i) => {
+    const row = document.createElement('button'), [seed, fill, steps, rule] = inputs
+    row.textContent = rule + ' · seed ' + seed + ' · ' + fill + '% · ' + steps + ' steps · ' + counts.at(-1) + ' live' +
+      (i ? ' · Δ ' + (counts.at(-1) - trials[0].counts.at(-1)) + ' vs first' : '')
+    row.onclick = () => {
+      restore(inputs)
+      display(simulate(...inputs), true)
+    }
+    return row
+  }))
+}
+function run(all = false, animate = true) {
+  if (!$('plan').reportValidity()) return
+  const rules = all ? Array.from($('rule').options, o => o.value) : [$('rule').value]
+  if (trials.length + rules.length > 30) return $('status').textContent = 'Trial limit reached. Save and reopen the page for a new experiment.'
+  const start = performance.now()
+  for (const rule of rules) {
+    const inputs = [...planned().slice(0, 3), rule], result = simulate(...inputs)
+    trials.push({ inputs, counts: result.counts })
+    display(result, animate)
+  }
+  compare()
+  $('status').textContent = 'Computed ' + rules.join(', ') + ' in ' + (performance.now() - start).toFixed(1) + ' ms. The grid shows the last trial.'
+}
+$('plan').onsubmit = e => { e.preventDefault(); run() }
+$('sweep').onclick = () => run(true)
+$('export').onclick = () => {
+  if (!$('plan').reportValidity()) return
+  const plan = { question: $('question').value, notes: $('notes').value, pending: planned(), trials }
+  download('experiment.json', new Blob([JSON.stringify(plan)], { type: 'application/json' }))
+}
+$('load').onclick = () => $('file').click()
+$('file').onchange = async () => {
+  const file = $('file').files[0]
+  $('file').value = ''
+  if (!file) return
+  try {
+    if (file.size > 250000) throw Error()
+    const data = JSON.parse(await file.text())
+    if (typeof data.question !== 'string' || typeof data.notes !== 'string' || !Array.isArray(data.trials) || !data.trials.length || data.trials.length > 30) throw Error()
+    const restored = data.trials.map(({ inputs }) => {
+      if (!Array.isArray(inputs) || inputs.length !== 4 || typeof inputs[3] !== 'string') throw Error()
+      return { inputs, counts: simulate(...inputs).counts }
+    })
+    if (data.pending !== undefined) {
+      if (!Array.isArray(data.pending) || data.pending.length !== 4 || typeof data.pending[3] !== 'string') throw Error()
+      simulate(...data.pending)
+    }
+    trials = restored
+    $('question').value = data.question.slice(0, 500)
+    $('notes').value = data.notes.slice(0, 4000)
+    compare()
+    $('runs').lastChild.click()
+    if (data.pending) restore(data.pending)
+    $('status').textContent = 'Recomputed ' + trials.length + ' trials from the saved inputs.'
+  } catch { $('status').textContent = 'Select a saved experiment JSON file up to 250 KB.' }
+}
+run(false, false)
+</script>

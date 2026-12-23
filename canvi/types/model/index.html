@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D Builds</title>
+<link rel="stylesheet" href="/_/kit.css">
+<style>
+body { height: 100dvh; display: flex; flex-direction: column; background: #0d0d0d }
+header, footer, .row { display: flex; align-items: center; gap: 6px }
+header { padding: 8px; overflow: auto; scrollbar-width: none }
+header[inert] > :not([aria-pressed=true]) { opacity: .45 }
+button { box-shadow: none; padding: 0 10px }
+button[aria-pressed=true], button:hover:not(:disabled) { background: #333 }
+main { flex: 1; min-height: 0; display: flex; position: relative }
+section { flex: 1; min-width: 0; position: relative; overflow: hidden }
+canvas { width: 100%; height: 100%; touch-action: none; cursor: grab }
+canvas:active { cursor: grabbing }
+aside, footer, #activity, #error, #options { background: #202020; border: 1px solid var(--line); border-radius: 14px; padding: 12px; box-shadow: 0 5px 20px #0003 }
+aside { width: 272px; margin: 8px; align-self: start; max-height: calc(100% - 16px); overflow: auto; overflow-wrap: anywhere }
+#options { position: absolute; z-index: 2; left: min(32%, 310px); top: 46px; max-width: 66%; padding: 6px }
+#options button, #list button { text-align: left; width: 100%; height: auto; padding: 7px 10px; white-space: normal }
+#list button { margin-top: 3px }
+#list details { padding: 10px 0; border-top: 1px solid var(--line) }
+#list small { color: var(--muted); float: right }
+#list textarea { height: 80px }
+#list summary { cursor: pointer; font-weight: 600 }
+#properties > * { margin-top: 8px }
+#chart { width: 100%; height: 100px; cursor: auto }
+#estimate button { margin-top: 6px }
+#list button[aria-pressed=true] { border-left: 3px solid #fc996e }
+#list button[aria-pressed=true] { background: #484542 }
+#workshop p, #list p { white-space: pre-line }
+#result, #value { display: block; padding: 10px; background: #141414; border-radius: 8px; font-variant-numeric: tabular-nums }
+#value:empty { display: none }
+aside:has(#load:not([hidden])) { width: min(340px, 46%) }
+aside:has(#load:not([hidden])) :is(#package, #bundle, #properties > .row, #properties > label) { display: none }
+#load { font-variant-numeric: tabular-nums }
+#load .row > * { flex: 1; min-width: 0; margin: 0 }
+#load > *, #load .row, #forces > div { margin: 8px 0 }
+#load label { font-size: 12px; color: #ccc }
+#load input:not([type=checkbox]) { width: 100%; color: white }
+#load :is(input, select) { padding: 6px; font-size: 13px; height: auto }
+#load input:invalid { border-color: #ff8064 }
+#load .remove { flex: 0 0 30px; padding: 0 }
+#forces > div { padding: 1px 8px; background: #161616; border-radius: 9px; border-left: 2px solid #da77be }
+#metrics:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px; background: #141414; border-radius: 10px }
+#metrics b, #metrics span { display: block }
+#metrics b { font-size: 17px; font-weight: 550 }
+#metrics span, #result, #load p, #metrics small { font-size: 12px; color: #bbb }
+#metrics .over { color: #ff937a }
+#load .scale { height: 5px; border-radius: 9px; background: linear-gradient(90deg, #2d6ef8, #96b593, #ff372a) }
+#profile { height: 84px; cursor: auto }
+#load summary { color: #91c5ff }
+#load #result { padding: 0; background: none }
+#stress input { accent-color: #d552b3; width: clamp(60px, 14vw, 160px) }
+#stress label { display: flex; align-items: center; gap: 6px; margin: 0 }
+#stress output { min-width: 4ch; font-variant-numeric: tabular-nums }
+#lighting { align-items: center; gap: 6px }
+#try:has(> [hidden] + [hidden]) { display: none }
+aside > * + *, label { display: block; margin-top: 10px }
+aside button, input { background: #303030 }
+aside details { margin-top: 10px }
+aside summary { cursor: pointer }
+aside button { overflow: hidden; text-overflow: ellipsis; max-width: 100% }
+aside select { width: 100% }
+footer, #empty, #activity, #error { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 96%; text-align: center }
+footer { padding: 6px; flex-wrap: wrap; justify-content: center }
+#empty { bottom: 14%; font-size: 16px; line-height: 2 }
+#activity, #error { top: 10px; bottom: auto; background: #a04720; padding: 4px 12px; overflow-wrap: anywhere }
+#revision { position: absolute; top: 6px; left: 6px; background: #692521; padding: 4px 8px; border-radius: 6px }
+#error { background: #692521; padding: 10px }
+#caption { flex-basis: 100%; overflow-wrap: anywhere }
+#hand { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 2px #368ce2; --x: #ff8262; --y: #8ecb6b; --z: #68b2ff }
+#hand footer, #editing { pointer-events: auto }
+#editing { position: absolute; top: 0; left: 50%; transform: translateX(-50%); max-width: 96%; padding: 0 4px 0 12px; background: #165ea9; border-radius: 0 0 10px 10px; color: white; white-space: nowrap }
+#editing strong { overflow: hidden; text-overflow: ellipsis }
+#editing button { text-decoration: underline }
+#hand footer { gap: 10px; padding: 8px 12px; width: min(700px, 96%); background: #19212b; border-color: #3b4859 }
+#axes { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 6px; align-items: center; text-align: left; width: min(400px, 100%) }
+#axes label { display: flex; align-items: center; margin: 0; gap: 4px; font-weight: 700 }
+#axes input { font-variant-numeric: tabular-nums; padding: 5px; color: white; background: #0e1722; border-radius: 6px; font-weight: 400 }
+#axes input:invalid { border-color: var(--x) }
+#axes label:nth-of-type(3n+1) { color: var(--x) }
+#axes label:nth-of-type(3n+2) { color: var(--y) }
+#axes label:nth-of-type(3n) { color: var(--z) }
+#handles { width: 100%; height: 100%; touch-action: none; user-select: none; filter: drop-shadow(0 1px 3px #0008) }
+#handles [data-axis] { pointer-events: all; cursor: grab; stroke: white; stroke-linejoin: round; stroke-width: 1.8 }
+#handles [data-axis]:hover, #handles [data-active] { stroke-width: 3 }
+#handles [data-active] { cursor: grabbing }
+#handles text { font: bold 14px var(--ui); stroke: #111; stroke-width: 3px; paint-order: stroke; text-anchor: middle; dominant-baseline: central }
+#hand:not([hidden]) ~ #error { top: 48px }
+#hand.sketch > :is(#editing, #adjust, #handles), #hand:not(.sketch) > :is(#sheet, #draft) { display: none }
+#sheet { width: 100%; height: 100%; touch-action: none; pointer-events: auto; cursor: crosshair }
+#sheet line { stroke: white; stroke-width: 2; stroke-dasharray: 5 3 }
+#sheet circle { stroke: white; fill: #277bc9; stroke-width: 2 }
+#hand #draft { flex-direction: column; width: min(460px, 96%); gap: 6px }
+#draft .row { max-width: 100%; flex-wrap: wrap; justify-content: center; gap: 4px }
+#draft button { padding: 0 8px }
+#draft [aria-pressed=true] { background: #264e77; color: #e2f2ff }
+#sizing { width: 100% }
+#draft label:not([hidden]) { display: flex; flex-direction: column; align-items: start; gap: 2px; margin: 0; color: var(--muted); font-size: 12px; max-width: 32% }
+#draft input { width: 106px; max-width: 100%; padding: 5px; font-size: 14px; color: white; background: #0e1722 }
+#readout { max-width: 95%; font-variant-numeric: tabular-nums }
+input[type=range] { width: 120px }
+[hidden], .preview header, .preview aside, .preview section > :not(canvas) { display: none }
+@media (max-width: 700px) {
+  main { flex-direction: column }
+  aside, aside:has(#load:not([hidden])) { width: calc(100% - 16px); max-height: 36%; margin-top: 0 }
+  header { gap: 1px; padding: 6px 2px } header button { padding: 0 5px; font-size: 13px }
+}
+</style>
+<header>
+  <button data-mode="edit" aria-pressed="true">Editor</button><button data-mode="try">Try it</button><button data-mode="build">Build it</button>
+  <button id="more" aria-label="Add view" aria-expanded="false">＋</button>
+  <div id="options" hidden><button data-mode="stress">Stress test</button><div id="scenarios"></div><button id="ask" hidden>Something else…</button></div><span class="grow"></span><button id="reset">Reset</button><button id="parts">Parts</button>
+</header>
+<main>
+  <section>
+    <canvas tabindex="0" aria-label="3D view. Drag or use arrow keys to rotate. Shift and drag to pan. Scroll or use plus and minus to zoom."></canvas>
+    <div id="empty"><button id="chat">Describe a build in Chat</button><br><span class="dim">Or add STL, OBJ or 3MF files</span></div>
+    <div id="activity" role="status" hidden><span></span> <button id="follow">Follow</button></div>
+    <footer id="edit" hidden>
+      <button id="pan">Pan</button><button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button>
+      <button id="explode">Explode</button><button id="sketch" hidden>Draw</button><button id="change" hidden>Change</button><select id="inputUnit" hidden aria-label="Import units"><option>mm<option>m</select><button id="add" class="go" hidden>Add files</button>
+    </footer>
+    <footer id="try" hidden>
+      <div id="lighting" class="row" hidden><button id="lamp" aria-pressed="false">Light it</button> Brightness <input id="power" aria-label="Brightness" type="range" value="65"><output id="level">65%</output></div>
+      <div id="motion" class="row" hidden><button id="animate">Play</button><input id="time" type="range" aria-label="Motion" max="1000" value="0"><button id="restart">Restart</button></div>
+    </footer>
+    <footer id="stress" hidden>
+      <button id="loadInputs">Forces</button><button id="sectionInputs">Section</button>
+      <label>Load <input id="factor" type="range" min="1" max="300" value="100"><output id="percent"></output></label>
+    </footer>
+    <footer id="build" hidden>
+      <span id="caption"></span><button id="prev" aria-label="Previous step">‹</button><button id="play">Play</button>
+      <input type="range" id="progress" aria-label="Build progress" value="0"><button id="next" aria-label="Next step">›</button>
+    </footer>
+    <div id="hand" hidden>
+      <svg id="handles" aria-hidden="true"></svg>
+      <div class="row" id="editing">Editing by hand · <strong id="partName"></strong><button id="finish">Done</button></div>
+      <footer id="adjust">
+        <div id="axes">
+          <span id="moveUnit"></span>
+          <label>X<input type="number" step="any" required aria-label="Move X"></label>
+          <label>Y<input type="number" step="any" required aria-label="Move Y"></label>
+          <label>Z<input type="number" step="any" required aria-label="Move Z"></label>
+          <span>Rotate (°)</span>
+          <label>X<input type="number" step="any" required aria-label="Rotate X"></label>
+          <label>Y<input type="number" step="any" required aria-label="Rotate Y"></label>
+          <label>Z<input type="number" step="any" required aria-label="Rotate Z"></label>
+        </div>
+        <div class="row"><button id="origin" title="Reset to the source file">Reset placement</button><button id="cancel">Cancel</button><button id="done" class="go">Done</button></div>
+      </footer>
+      <svg id="sheet" aria-hidden="true"><line/><circle r="5"/><circle r="5"/></svg>
+      <footer id="draft">
+        <div class="row" id="tools">
+          <button>Box</button><button>Cylinder</button><button>Bar</button><button>Measure</button>
+        </div>
+        <output id="readout"></output>
+        <div class="row" id="sizing">
+          <label><span></span><input type="number" step="any" required></label>
+          <label><span></span><input type="number" step="any" required></label>
+          <label><span></span><input type="number" step="any" required></label>
+        </div>
+        <div class="row"><button id="discard">Cancel</button><button id="create" class="go">Add part</button></div>
+      </footer>
+    </div>
+    <div id="revision" role="status" hidden></div>
+    <div id="error" role="alert" hidden></div>
+  </section>
+  <aside hidden>
+    <strong id="heading">Parts</strong>
+    <button id="bill">Download guide</button><button id="package">Save 3MF</button>
+    <details id="constraints" hidden><summary>My machine</summary>
+      <label>Machine and materials<input id="machine" maxlength="240"></label>
+      <button id="check">Ask in Chat</button>
+    </details>
+    <details id="workshop" hidden><summary>Machine and fit</summary></details>
+    <div id="list"></div>
+    <div id="properties"><select id="pick" aria-label="Select a part"></select>
+    <div id="dimensions"></div><button id="manual" hidden>Edit by hand</button> <button id="bundle">Part ZIP</button>
+    <div class="row"><button id="solo">Isolate</button><button id="hide">Hide</button><button id="stl">Save STL</button></div>
+    <div id="estimate" hidden><div id="fields"></div><output id="value"></output><canvas id="chart" width="440" height="200" hidden aria-label="Steady amplitude versus drive frequency"></canvas><button id="csv" hidden>Export samples</button><p class="dim" id="assumptions"></p></div>
+    <div id="load" hidden>
+      <div id="metrics" role="status"></div>
+      <div class="scale"></div>
+      <p id="result" role="status"></p>
+      <div class="row"><button id="peak" aria-pressed="false">Locate peak</button><button id="samples">Export CSV</button></div>
+      <canvas id="profile" width="600" height="168" aria-label="Bending profile along the span" hidden></canvas>
+      <label id="magnify" hidden><input id="amplify" type="checkbox" checked> Exaggerate bending <span id="gain"></span></label>
+      <details><summary>Explain this result</summary><p id="math"></p></details>
+      <p>One straight uniform beam. Static, small deflections only. Add self-weight as a load. Excludes joints, buckling and torsion. Cannot establish safety.</p>
+      <select id="support" aria-label="Beam supports"><option value="simple">Resting at both ends</option><option value="clamp">Clamped at A, free at B</option></select>
+      <div id="forces"></div>
+      <div class="row"><button id="addForce">+ Add force</button><button id="restoreStudy">Reset study</button></div>
+      <div class="row">
+        <label>Section Z (mm³)<input id="modulus" type="number" min="0" step="any"></label>
+        <label>Strength (MPa)<input id="strength" type="number" min="0" step="any"></label>
+      </div><div class="row">
+        <label>Young’s E (GPa)<input id="youngGPa" type="number" min="0" step="any"></label>
+        <label>Second moment I (mm⁴)<input id="inertia" type="number" min="0" step="any"></label>
+      </div><div class="row">
+        <label>Required factor<input id="required" type="number" min="0" step="any"></label>
+        <label>Deflection limit (mm)<input id="limit" type="number" min="0" step="any"></label>
+      </div>
+      <p>Use known section properties for the bending direction. Changes here are temporary.</p>
+      <template id="forceRow"><div>
+        <div class="row"><input aria-label="Load name" maxlength="40" required><button class="remove" aria-label="Remove load">×</button></div>
+        <div class="row"><select aria-label="Load type"><option value="point">Point</option><option value="uniform">Spread</option></select>
+          <label>Total N<input type="number" min="0" step="any" required></label>
+          <label>At % from A<input type="number" min="0" max="100" step="any" required></label></div>
+      </div></template>
+    </div>
+    <label>Material<input id="material" maxlength="80"></label>
+    <label>Build step<input id="step" maxlength="160"></label>
+    <button id="save" class="go" hidden>Save changes</button>
+    </div>
+    <details><summary>View settings</summary>
+      <select id="view" aria-label="Camera"><option>Home<option>Front<option>Top<option>Right</select>
+      <label>Dimensions<select id="units"><option value="1">mm<option value="1000">m<option value="25.4">in<option value="304.8">ft</select></label>
+      <label><input id="grid" type="checkbox" checked> Floor grid</label>
+      <label><input id="colors" type="checkbox" checked> Part colors</label>
+      <label>Section <input id="section" type="range" value="100"></label>
+    </details>
+  </aside>
+</main>
+<input hidden id="files" type="file" accept=".stl,.obj,.3mf" multiple>
+<script src="mesh.js"></script>
+<script src="formats.js"></script>
+<script src="physics.js"></script>
+<script src="beam.js"></script>
+<script src="study.js"></script>
+<script src="workshop.js"></script>
+<script src="guide.js"></script>
+<script src="person.js"></script>
+<script src="hand.js"></script>
+<script src="sketch.js"></script>
+<script src="app.js"></script>
+</html>

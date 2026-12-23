@@ -148,14 +148,16 @@ function cover() {
 let shelf = { types: [], folders: [] }
 async function drawSide(current) {
   const s = await api('GET', '/a?limit=8'), q = new URLSearchParams(current ? '' : location.search), at = k => q.get(k) || ''
-  const types = Object.keys(s.kinds).filter(k => k !== 'page').sort().map(id => ({ id, title: id[0].toUpperCase() + id.slice(1) }))
+  const titles = { doc: 'Docs', sheet: 'Sheets', model: '3D Builds' }
+  const types = Object.keys(s.kinds).filter(k => k !== 'page').sort().map(id => ({ id, title: titles[id] || id[0].toUpperCase() + id.slice(1) }))
   shelf = { types, folders: Object.keys(s.folders).sort((x, y) => x.localeCompare(y)) }
   const name = $('input', { placeholder: 'Name', onkeydown: e => e.key === 'Enter' && name.nextSibling.querySelector('button')?.click() })
   const link = (href, on, text, count) => $('a', { href, className: on ? 'on' : '', onclick: nav }, $('span', { textContent: text }), count != null && $('span', { className: 'dim', textContent: count }))
   fill(side,
     $('div', { className: 'brand' }, $('a', { className: 'logo', href: '/', onclick: nav }, $('i'), 'Canvi'), toggle()),
     $('details', { className: 'pop' }, $('summary', { className: 'go', textContent: 'New' }),
-      $('div', { className: 'sheet' }, name, $('div', { className: 'menu' }, types.map(t => $('button', { onclick: () => create(t, name.value) }, $('span', { textContent: t.title }), $('span', { className: 'dim', textContent: FOR[t.id] })))))),
+      $('div', { className: 'sheet' }, name, $('div', { className: 'menu' }, types.map(t => $('button', { onclick: () => create(t, name.value) }, $('span', { textContent: t.title }), $('span', { className: 'dim', textContent: FOR[t.id] }))),
+        $('button', { id: 'new-do', onclick: () => startDo(name.value) }, $('span', { textContent: 'Do' }), $('span', { className: 'dim', textContent: 'Custom page' }))))),
     $('div', { className: 'scroll' },
       $('nav', { className: 'menu' }, link('/', !current && ![...q.keys()].length, 'All', Object.values(s.kinds).reduce((n, k) => n + k, 0)),
         [{ id: 'page', title: 'Pages' }, ...types].map(t => link('/?type=' + t.id, at('type') === t.id, t.title, s.kinds[t.id]))),
@@ -180,8 +182,8 @@ function filing(a, done, label) {
       $('button', { textContent: a.archived ? 'Bring back' : 'Archive', onclick: () => put({ archived: !a.archived }) }))))
 }
 // What a person starts by hand: each type opens in its own editor, empty.
-const FOR = { doc: 'Writing', sheet: 'Tables', slides: 'A deck', whiteboard: 'Sketching', design: 'Screens' }
-const create = async (t, title = '') => go('/a/' + (fresh = (await api('POST', '/a', { title: title.trim() || 'Untitled ' + t.title.toLowerCase(), type: t.id })).artifact.id))
+const FOR = { data: 'Explore a dataset', model: 'Parts and assembly', doc: 'Writing', sheet: 'Tables', slides: 'A deck', whiteboard: 'Sketching', design: 'Screens' }
+const create = async (t, title = '') => go('/a/' + (fresh = (await api('POST', '/a', { title: title.trim() || (t.id === 'model' ? 'Untitled 3D build' : 'Untitled ' + t.id), type: t.id })).artifact.id))
 
 function nav(e) {
   e.preventDefault()
@@ -236,7 +238,7 @@ const reads = (id, view, role) => ({
     },
     info: async () => {
       const a = await api('GET', '/a/' + id)
-      return { id, title: a.title, version: a.head, role: role(), type: a.type || 'page', files: a.files || {} }
+      return { id, title: a.title, version: a.head, viewed: view().v, role: role(), type: a.type || 'page', files: a.files || {} }
     },
     write: refuse, rename: refuse, live: () => {},
   },
@@ -328,7 +330,7 @@ function gallery() {
     h1.textContent = q.get('q') ? 'Search' : q.get('archived') ? 'Archive' : q.get('folder') || (q.get('type') === 'page' ? 'Pages' : type?.title || q.get('type') || 'All')
     count.textContent = total || ''
     Object.assign(more, { hidden: n >= total, textContent: `Show more · ${n} of ${total}` })
-    Object.assign(make, { hidden: !type, textContent: 'New ' + type?.title.toLowerCase() })
+    Object.assign(make, { hidden: !type, textContent: type?.id === 'model' ? 'New 3D build' : 'New ' + type?.id })
     Object.assign(empty, { hidden: total > 0, textContent: q.get('q') ? 'Nothing found.' : q.get('archived') ? 'Nothing is archived.' : q.has('folder') ? 'Nothing in this folder.' : type ? 'Nothing of this kind yet.' : 'Nothing here yet. Start something with New, or have an agent publish: canvi publish page.html' })
   }
   async function load(anew) {
@@ -388,11 +390,101 @@ function backups() {
   dlg.showModal()
 }
 
+// Do creates an ordinary page. The shell handles source as text only.
+// Every starter runs under the same sandbox and version rules as a published page.
+function startDo(title) {
+  const choices = [
+    ['blank', 'Blank page', 'Write HTML, CSS and JavaScript'],
+    ['experiment', 'Experiment lab', 'Plan materials, model change and check trials'],
+    ['cells', 'Cellular lab', 'Plan a simulation and compare runs'],
+    ['mechanics', 'Mechanics', 'Test a physical model against a prediction'],
+    ['stability', 'Stability lab', 'Tilt an object and compare tipping with sliding'],
+    ['research', 'Research', 'Map evidence and compare trials'],
+    ['math', 'Math lab', 'Graph a function and calculate its integral'],
+    ['animation', 'Motion studio', 'Animate a scene and record a loop'],
+    ['video', 'Video editor', 'Trim and style a local clip'],
+  ]
+  let id, busy = false
+  const note = $('p', { className: 'dim', role: 'status', textContent: 'Choose a starting point. Edit the code any time.' })
+  const dlg = $('dialog', { className: 'dialog starters', onclose: () => dlg.remove(), oncancel: e => busy && e.preventDefault() })
+  const cancel = $('button', { textContent: 'Cancel', onclick: () => dlg.close() })
+  const part = async key => {
+    const script = key.endsWith('.js')
+    const r = await fetch('/_/do/' + key + (script ? '' : '.txt'))
+    if (!r.ok) throw new Error('Could not load the starter. Try again.')
+    return script ? '<script>\n' + await r.text() + '\n</script>' : r.text()
+  }
+  async function start(key, name, button) {
+    if (busy) return
+    busy = cancel.disabled = true
+    buttons.forEach(b => b.disabled = true)
+    note.textContent = 'Opening…'
+    let creating = false
+    try {
+      const helpers = { video: ['record'], animation: ['record'], math: ['equations.js'],
+        research: ['attachment.js'], experiment: ['attachment.js', 'equations.js', 'procedure.js', 'simulate.js'] }
+      const sections = key === 'blank' ? [key] : ['head', ...(helpers[key] || []), key]
+      const html = (await Promise.all(sections.map(part))).join('\n')
+      creating = !id
+      id ??= (await api('POST', '/a', { title: title.trim() || name })).artifact.id
+      creating = false
+      await api('POST', '/a/' + id + '/v?base=0', { files: { 'index.html': html } })
+      dlg.close()
+      go('/a/' + (fresh = id))
+    } catch (e) {
+      busy = cancel.disabled = false
+      if (creating && (!e.status || e.status >= 500 || e.status === 408)) {
+        note.textContent = 'The server did not confirm creation. Check Recent before starting another page.'
+      } else if (e.status === 409 && id) {
+        fill(note, 'This page already has a version. ', $('a', { href: '/a/' + id, textContent: 'Open it' }))
+      } else {
+        note.textContent = e.message + (id ? ' Select the same starter to retry.' : '')
+        buttons.forEach(b => b.disabled = !!id && b !== button)
+      }
+    }
+  }
+  const buttons = choices.map(([key, name, hint]) => $('button', { id: 'do-' + key, onclick: e => start(key, name, e.currentTarget) },
+    $('b', { textContent: name }), $('span', { textContent: hint, className: 'dim' })))
+  fill(dlg, $('h3', { textContent: 'Do' }), note, $('div', { className: 'choices' }, buttons), $('div', { className: 'row' }, $('span', { className: 'grow' }), cancel))
+  main.append(dlg)
+  dlg.showModal()
+}
+
+async function editPage(id, base, run) {
+  const source = $('textarea', { spellcheck: false, wrap: 'off', 'aria-label': 'Page source', readOnly: true })
+  const note = $('p', { className: 'dim', role: 'status', textContent: 'Loading…' })
+  const done = $('button', { textContent: 'Cancel', onclick: () => dlg.close() })
+  const save = $('button', { className: 'go', textContent: 'Save and run', disabled: true, onclick: async () => {
+    source.readOnly = save.disabled = done.disabled = true
+    try {
+      await api('POST', '/a/' + id + '/v?base=' + base, { files: { 'index.html': source.value } })
+      dlg.close()
+      run()
+    } catch (e) {
+      source.readOnly = done.disabled = false
+      save.disabled = e.status === 409
+      note.textContent = save.disabled ? 'A newer version exists. Copy your changes and reopen Code.' : e.message
+    }
+  } })
+  const dlg = $('dialog', { className: 'dialog code', onclose: () => dlg.remove(), oncancel: e => done.disabled && e.preventDefault() },
+    $('h3', { textContent: 'index.html · v' + base }), source, note, $('div', { className: 'row' }, done, $('span', { className: 'grow' }), save))
+  main.append(dlg)
+  dlg.showModal()
+  try {
+    const r = await fetch('/api/a/' + id + '/f/index.html?v=' + base)
+    if (!r.ok) throw new Error('Could not read this version.')
+    source.value = await r.text()
+    note.textContent = 'Saving publishes a version to everyone with access. Only run code you trust.'
+    source.readOnly = save.disabled = false
+    source.focus()
+  } catch (e) { note.textContent = e.message }
+}
+
 // ---- viewer
 
 async function viewer(id) {
   let a = await api('GET', '/a/' + id)
-  let view, versions = [], threads = [], seen = 0, live = false, railOpen = false, railMode = 'comments', anchor = '', here = [], link = '', saving
+  let watching, view, versions = [], threads = [], seen = 0, live = false, railOpen = false, railMode = 'comments', anchor = '', here = [], link = '', saving
   let machines = [], chats = [], chatSession = null, chatUnread = 0
   const own = new Set() // versions this page wrote without asking for a reload
   const canEdit = () => a.role === 'edit' || a.role === 'owner'
@@ -411,6 +503,7 @@ async function viewer(id) {
     view = await api('GET', `/a/${id}/view` + (v ? '?v=' + v : ''))
     seen = view.v
     live = false
+    watching = null
     frame.src = view.src
     versions = await api('GET', `/a/${id}/v`)
     drawBar()
@@ -440,7 +533,21 @@ async function viewer(id) {
     live: () => void (live = true),
   })
   const unserve = serve(frame, bridge, m => {
+    // A plain page can keep unsaved inputs while a sibling file changes.
+    // The signal carries no content. Source or permission changes still reload.
+    if (m.canvi === 'watch-files' && !a.type) return void (watching = a.files?.['index.html']?.hash)
     if (m.canvi === 'open' && /^(https?|mailto):/.test(m.url)) return (link = String(m.url).slice(0, 2000)), drawBar()
+    if (m.canvi === 'model-chat' && a.type === 'model' && canEdit()) {
+      railOpen = true; railMode = 'chat'; chatUnread = 0
+      loadChat(); drawBar(); drawRail()
+      const box = rail.querySelector('.agent-composer')
+      if (box && typeof m.machine === 'string' && m.machine.trim()) {
+        const request = 'Check this build against my equipment and materials: ' + m.machine.slice(0, 240) +
+          '. Verify the exact variant and usable dimensions from manufacturer documentation. Cite sources, record unknowns and check each part, stock and tolerance in the build guide. Ask before assuming an ambiguous model.'
+        box.value = [box.value, request].filter(Boolean).join('\n')
+      }
+      box?.focus()
+    }
     if (m.canvi === 'saved') return saved(m)
     if (m.canvi === 'picked') {
       anchor = m.text
@@ -465,11 +572,14 @@ async function viewer(id) {
     if (a.title !== was) drawSide(id) // renamed, from here or by its own page
     if (ev.type !== 'version') return drawBar()
     versions = await api('GET', `/a/${id}/v`)
-    drawBar()
-    if (view.v !== view.head) return // looking at an old version: leave it alone
+    if (view.v !== view.head) return drawBar() // looking at an old version: leave it alone
     view.head = view.v = a.head
+    drawBar()
     if (live) post({ canvi: 'event', event: ev })
-    else if (!own.has(a.head)) load()
+    else if (watching && watching === a.files?.['index.html']?.hash && JSON.stringify(a.caps) === JSON.stringify(view.caps)) {
+      drawBar()
+      post({ canvi: 'files-changed' })
+    } else if (!own.has(a.head)) load()
   }
   stop = () => {
     events.close()
@@ -492,6 +602,7 @@ async function viewer(id) {
       $('span', { className: 'grow' }),
       here.map(l => $('span', { className: 'who', title: l + ' is here', textContent: l[0].toUpperCase() })),
       last && $('span', { className: 'dim', textContent: 'last published from ' + last }),
+      !a.type && !old && canEdit() && $('button', { id: 'page-code', textContent: 'Code', onclick: () => editPage(id, view.v, load) }),
       $('details', { className: 'pop' }, $('summary', { textContent: saving ? 'Saving…' : 'Save' }),
         $('div', { className: 'sheet menu' }, ['PNG', 'PDF', 'Print'].map(k => $('button', { textContent: k, disabled: !!saving, onclick: () => saveAs(k.toLowerCase()) })),
           !a.type && $('a', { href: `/api/a/${id}/f/index.html?v=${view.v}`, download: fileName() + '.html', textContent: 'HTML' }))),

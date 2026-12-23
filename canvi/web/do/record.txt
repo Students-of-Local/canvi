@@ -1,0 +1,48 @@
+<script>
+function nextFrame(signal) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
+    const frame = requestAnimationFrame(() => { signal?.removeEventListener('abort', cancel); resolve() })
+    function cancel() { cancelAnimationFrame(frame); reject(signal.reason) }
+    signal?.addEventListener('abort', cancel, { once: true })
+  })
+}
+// Encode the rendered canvas at playback speed. No file is uploaded.
+async function record(canvas, name, render) {
+  if (!window.MediaRecorder || !canvas.captureStream) throw Error('This browser cannot record a canvas.')
+  const stream = canvas.captureStream(30), chunks = [], controller = new AbortController()
+  const { signal } = controller
+  const visible = () => { if (document.hidden) controller.abort(Error('Keep the window visible through export.')) }
+  document.addEventListener('visibilitychange', visible)
+  let recorder, complete = false
+  try {
+    visible()
+    signal.throwIfAborted()
+    recorder = new MediaRecorder(stream, { videoBitsPerSecond: 6000000 })
+    const stopped = new Promise(resolve => {
+      recorder.onerror = e => controller.abort(e.error || Error('Video encoding failed.'))
+      recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data) }
+      recorder.onstop = () => {
+        if (!complete) controller.abort(Error('Recording stopped early. Try again.'))
+        resolve()
+      }
+    })
+    recorder.start()
+    try { await render(signal) }
+    catch (e) { signal.throwIfAborted(); throw e }
+    signal.throwIfAborted()
+    if (recorder.state !== 'recording') throw Error('Recording stopped early. Try again.')
+    complete = true
+    recorder.stop()
+    await stopped
+    signal.throwIfAborted()
+    if (!chunks.length) throw Error('No frames recorded. Keep the window visible and try again.')
+    const type = chunks[0].type
+    download(name + (type.includes('mp4') ? '.mp4' : '.webm'), new Blob(chunks, { type }))
+  } finally {
+    document.removeEventListener('visibilitychange', visible)
+    if (recorder && recorder.state !== 'inactive') recorder.stop()
+    for (const track of stream.getTracks()) track.stop()
+  }
+}
+</script>

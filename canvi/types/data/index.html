@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Data</title>
+<link rel="stylesheet" href="/_/kit.css">
+<style>
+body { height: 100dvh; display: flex; flex-direction: column; font-variant-numeric: tabular-nums }
+header, footer, section, #stats { display: flex; align-items: center; gap: 10px; padding: 10px 16px }
+header, section { border-bottom: 1px solid var(--line) }
+header input { max-width: 320px; height: 32px; border-radius: 8px }
+footer { border-top: 1px solid var(--line) }
+#empty { margin: auto; max-width: 340px; text-align: center; padding: 18px }
+#empty svg, #empty p, small, #count { color: var(--muted) }
+h2 { margin: 10px 0 4px }
+p { margin: 0 0 16px }
+#alert { margin: 8px 16px; overflow-wrap: anywhere }
+#alert:empty, [hidden], .preview header, .preview footer { display: none }
+#measure { width: min(21vw, 230px) }
+#stats { padding: 0; gap: 20px }
+#stats strong { display: block; font-size: 18px; font-weight: 500 }
+figure, #groups { margin: 0 0 0 auto; width: 40%; min-width: 150px }
+#groups div { display: flex; justify-content: space-between; gap: 4px; margin: 2px 0; padding: 2px 6px; border-radius: 3px }
+#groups span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+#bars { height: 62px; display: flex; align-items: end; gap: 2px; border-bottom: 1px solid var(--line) }
+#bars i { flex: 1; background: var(--muted); border-radius: 2px 2px 0 0 }
+#bars i:hover { background: var(--accent) }
+figcaption { display: flex; justify-content: space-between; padding-top: 4px }
+main { overflow: auto; flex: 1; min-height: 0 }
+table { width: 100%; border-spacing: 0; text-align: left; white-space: nowrap }
+th, td { border-bottom: 1px solid #2b2b2b; max-width: 360px; padding: 7px 16px; text-overflow: ellipsis; overflow: hidden }
+th { background: var(--surface); position: sticky; top: 0; padding: 3px 16px }
+th button { max-width: 100%; padding: 0; box-shadow: none; overflow: hidden; text-overflow: ellipsis; vertical-align: middle }
+tr:hover { background: var(--surface) }
+.number { text-align: right }
+@media(max-width: 760px) {
+  header, footer, section { padding: 8px; gap: 6px }
+  button { padding: 0 9px }
+  section { flex-wrap: wrap }
+  #measure { width: 100% }
+  #stats { gap: 12px; flex-wrap: wrap }
+  #stats strong { font-size: 14px }
+  #bars { height: 36px }
+  figure, #groups { flex: 1 }
+  th, td { max-width: 230px; padding: 6px 10px }
+}
+</style>
+<div id="alert" role="alert"></div>
+<div id="empty">
+  <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="6" width="36" height="36" rx="7"/><path d="M15 33V21m9 12V13m9 20v-8"/></svg>
+  <h2>Explore a dataset</h2>
+  <p>Filter rows, sort columns and see how values are distributed.</p>
+  <button id="import" class="go" hidden>Import CSV or JSON</button>
+</div>
+<input id="file" type="file" accept=".csv,.json" hidden>
+<header hidden>
+  <input id="query" type="search" placeholder="Filter all columns" aria-label="Filter all columns">
+  <span class="grow"></span><button id="replace" hidden>Replace</button><button id="export" class="go">Export CSV</button>
+</header>
+<section hidden>
+  <select id="measure" aria-label="Summarize column"></select>
+  <div id="stats"></div>
+  <div id="groups" aria-label="Most frequent values" hidden></div>
+  <figure><div id="bars" role="img"></div><figcaption class="dim"></figcaption></figure>
+</section>
+<main hidden><table><thead></thead><tbody></tbody></table></main>
+<footer hidden>
+  <span id="count" aria-live="polite" class="grow"></span><button id="prev">Previous</button><button id="next">Next</button>
+</footer>
+<script src="app.js"></script>
+</html>

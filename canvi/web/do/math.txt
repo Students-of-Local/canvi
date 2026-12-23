@@ -1,0 +1,88 @@
+<title>Math lab</title>
+<main>
+  <header><h1>Math lab</h1><button id="csv">Export samples</button></header>
+  <div class="split">
+    <section class="panel"><canvas id="plot" width="1000" height="610" aria-label="Function graph"></canvas>
+      <output id="values" style="white-space:pre-line"></output>
+      <p class="muted">Numerical estimates for smooth functions. Check the finer mesh for convergence. Singularities and rapid oscillations can invalidate the estimates.</p>
+    </section>
+    <form class="panel" id="settings">
+      <label>f(x)<input id="formula" value="sin(x) * exp(-0.12*x)" maxlength="200" required></label>
+      <div class="row">
+        <label>From<input id="lo" type="number" step="any" value="0" required></label>
+        <label>To<input id="hi" type="number" step="any" value="20" required></label>
+      </div>
+      <label>Evaluate at<input id="probe" type="number" value="7" step="any" required></label>
+      <label>Intervals<select id="mesh"><option>512</option><option selected>4096</option><option>16384</option></select></label>
+      <button class="primary">Calculate</button>
+      <p role="status" id="status" class="muted"></p>
+      <p class="muted">Use x, pi, e, +, -, *, /, ^, parentheses, sin, cos, tan, exp, log, abs and sqrt. Angles use radians.</p>
+    </form>
+  </div>
+</main>
+<script>
+// Compare successive five-point stencils, starting at the graph's own resolution.
+function derivative(f, x, step) {
+  let last
+  for (let d = step; d >= step / 64 && d > 0; d /= 2) {
+    if (x + d === x || x - d === x) break
+    const slope = (f(x-2*d) - 8*f(x-d) + 8*f(x+d) - f(x+2*d)) / (12*d)
+    if (Number.isFinite(slope) && Number.isFinite(last) && Math.abs(slope - last) <= 1e-7 * Math.max(1, Math.abs(slope))) return slope
+    last = slope
+  }
+  return NaN
+}
+function clearSamples() {
+  $('csv').disabled = true
+  $('csv').onclick = null
+  const c = $('plot').getContext('2d')
+  c.clearRect(0, 0, 1000, 610)
+  $('values').textContent = ''
+  $('status').textContent = 'Calculate again to refresh the graph and samples.'
+  return c
+}
+$('settings').oninput = clearSamples
+function calculate() {
+  const now = performance.now(), c = clearSamples()
+  try {
+    const f = compile($('formula').value), a = +$('lo').value, b = +$('hi').value, x = +$('probe').value
+    const n = +$('mesh').value, h = (b - a) / n
+    if (!(a < b && x >= a && x <= b && a + h > a && b - h < b && Number.isFinite(h))) throw Error('Choose an increasing interval containing the evaluation point.')
+    const samples = Float64Array.from({length: n + 1}, (_, i) => f(a + i*h))
+    const sum = stride => {
+      let s = samples[0] + samples[n]
+      for (let i = stride; i < n; i += stride) s += (i / stride % 2 ? 4 : 2) * samples[i]
+      return s * (stride * h / 3)
+    }
+    const integral = sum(1), coarse = sum(2), slope = derivative(f, x, h)
+    const min = Math.min(0, ...samples), max = Math.max(0, ...samples), span = max - min || 1
+    if (![span, integral, coarse, f(x)].every(Number.isFinite)) throw Error('The function or its integral is undefined in this interval.')
+    const X = t => 90 + (t - a) / (b - a) * 875, Y = y => 30 + (max - y) / span * 515
+    c.font = '19px system-ui'
+    c.fillStyle = '#b7bdbc'
+    c.strokeStyle = '#263339'
+    for (let i = 0; i <= 5; i++) {
+      const y = max - span * i / 5, t = a + i * h * n / 5
+      c.beginPath(); c.moveTo(90, Y(y)); c.lineTo(965, Y(y)); c.stroke()
+      c.fillText(+y.toPrecision(3), 6, Y(y) + 7, 77)
+      c.fillText(+t.toPrecision(3), X(t) - 12, 585, 46)
+    }
+    c.strokeStyle = '#697375'
+    c.beginPath(); c.moveTo(90, Y(0)); c.lineTo(965, Y(0)); c.stroke()
+    c.strokeStyle = '#a2e9cb'
+    c.lineWidth = 3
+    c.beginPath()
+    for (let i = 0; i <= n; i++) c.lineTo(X(a + i*h), Y(samples[i]))
+    c.stroke()
+    c.fillStyle = '#ffb783'
+    c.beginPath(); c.arc(X(x), Y(f(x)), 7, 0, Math.PI * 2); c.fill()
+    $('values').textContent = ['f(' + x + ') ≈ ' + f(x).toPrecision(9), 'Derivative ≈ ' + (Number.isFinite(slope) ? slope.toPrecision(9) : 'unresolved'),
+      'Integral ≈ ' + integral.toPrecision(10) + ' · half mesh ' + coarse.toPrecision(10), 'Absolute difference ' + Math.abs(integral - coarse).toExponential(3)].join('\n')
+    $('status').textContent = 'Simpson integration · ' + n + ' intervals · ' + (performance.now() - now).toFixed(1) + ' ms'
+    $('csv').onclick = () => download('samples.csv', new Blob(['x,y\n', Array.from(samples, (y, i) => [a + i*h, y].join(',')).join('\n')], {type: 'text/csv'}))
+    $('csv').disabled = false
+  } catch (e) { $('status').textContent = e.message }
+}
+$('settings').onsubmit = e => { e.preventDefault(); calculate() }
+calculate()
+</script>
