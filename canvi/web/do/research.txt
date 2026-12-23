@@ -1,0 +1,139 @@
+<title>Research notebook</title>
+<style>
+#sources { max-height: 45vh; overflow: auto }
+article { border-top: 1px solid var(--line); padding: 12px 0; overflow-wrap: anywhere }
+article > * { display: block; margin-top: 5px }
+textarea { min-height: 74px; resize: vertical }
+#report { white-space: pre-line }
+</style>
+<main>
+  <header><h1>Research notebook</h1><div class="row"><button id="open">Open evidence</button><button id="save" class="primary">Save notebook</button></div></header>
+  <input type="file" id="file" accept=".json" hidden>
+  <div class="split">
+    <section class="panel">
+      <label>Question<input id="question" maxlength="500" placeholder="Does spaced practice improve recall a week later?"></label>
+      <label>What would change your mind?<textarea id="plan" maxlength="5000" placeholder="Choose a measure, decide how to compare it, and record limitations."></textarea></label>
+      <div class="row"><h2>Sources</h2><button id="brief">Prepare agent request</button><button id="example">Learning example</button></div>
+      <textarea hidden id="request" readonly aria-label="Request to paste into Canvi Chat"></textarea>
+      <p class="muted">Open a notebook or a research library JSON export. To find new sources, prepare a request and send it in Chat. Local notes stay in this tab until you save them.</p>
+      <div class="row"><input type="search" id="search" placeholder="Find a statistic, term or reference" aria-label="Search evidence"><button id="numbers" aria-pressed="false">Numbers only</button></div>
+      <output id="notice" role="status"></output>
+      <div id="sources"></div>
+      <label>Interpretation and remaining questions<textarea id="notes" maxlength="10000"></textarea></label>
+    </section>
+    <section class="panel">
+      <h2>Paired observations</h2>
+      <p class="muted">Use the same units and order. Pair A and B by subject or trial. Separate values with commas or spaces.</p>
+      <label>Measure<input id="metric" maxlength="300" placeholder="Score out of 100"></label>
+      <label>A<textarea id="a" maxlength="20000"></textarea></label>
+      <label>B<textarea id="b" maxlength="20000"></textarea></label>
+      <output id="report" role="status"></output>
+      <canvas id="pairs" width="500" height="240" aria-label="Paired values from A to B"></canvas>
+      <p class="muted">Lines connect pairs on a shared scale. The plot shows up to 100 pairs. Summary values include every pair. Differences alone cannot establish cause.</p>
+    </section>
+  </div>
+</main>
+<script>
+{
+  let results = [], edited = false
+  const fields = ['question', 'plan', 'notes', 'metric', 'a', 'b'], limit = 2 ** 20
+  const text = (tag, value) => Object.assign(document.createElement(tag), { textContent: value })
+  function render() {
+    const needle = $('search').value.trim().toLowerCase(), numbers = $('numbers').ariaPressed === 'true'
+    const matches = results.filter(r => (!numbers || /\d/.test(r.snippet)) &&
+      [r.title, r.source_url, r.snippet].some(s => s.toLowerCase().includes(needle)))
+    $('notice').textContent = matches.length + ' of ' + results.length + ' references'
+    $('sources').replaceChildren(...matches.map(r => {
+      const el = document.createElement('article')
+      el.append(text('b', r.title), text('small', r.source_url), text('p', r.snippet),
+        text('small', [r.retrieved_at, r.id, r.version && 'v' + r.version, r.content_hash].filter(Boolean).join(' · ')))
+      return el
+    }))
+  }
+  function compare() {
+    const c = $('pairs').getContext('2d')
+    c.clearRect(0, 0, 500, 240)
+    const parse = id => $(id).value.trim().split(/(?:\s*,\s*|\s+)/).map(v => /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(v) ? Number(v) : NaN)
+    const a = parse('a'), b = parse('b'), n = a.length, both = a.concat(b)
+    if (b.length !== n || !both.every(x => Math.abs(x) <= 1e100)) {
+      $('report').textContent = 'Enter two equal lists of numbers.'
+      return
+    }
+    const low = Math.min(...both), range = Math.max(...both) - low || 1, y = x => 220 - (x - low) / range * 200
+    const diff = b.map((x, i) => x - a[i]), mean = xs => xs.reduce((t, x) => t + x, 0) / n
+    const decimal = x => +x.toPrecision(6)
+    $('report').textContent = [n + ' pairs', 'Mean A   ' + decimal(mean(a)), 'Mean B   ' + decimal(mean(b)),
+      'Mean change   ' + decimal(mean(diff)), 'Increased   ' + diff.filter(x => x > 0).length + ' of ' + n].join('\n')
+    for (let i = 0; i < Math.min(n, 100); i++) {
+      c.strokeStyle = diff[i] > 0 ? '#a2e9cb' : '#ffbc95'
+      c.lineWidth = 3
+      c.beginPath(); c.moveTo(22, y(a[i])); c.lineTo(478, y(b[i])); c.stroke()
+    }
+  }
+  async function load(file, automatic = false) {
+    if (file.size > limit) throw Error('Use a JSON file up to 1 MiB.')
+    const data = JSON.parse(await file.text())
+    if (!Array.isArray(data?.results) || data.results.length > 200) throw Error('Expected a results array with at most 200 sources.')
+    const rows = data.results.map(r => {
+      if (typeof r?.title !== 'string' || typeof r.source_url !== 'string' || typeof r.snippet !== 'string') throw Error('Each source needs title, source_url and snippet.')
+      const row = { title: r.title, source_url: r.source_url, snippet: r.snippet.replace(/<\/?mark>/g, '') }
+      for (const key of ['retrieved_at','id','content_hash','version']) if (['string','number'].includes(typeof r[key])) row[key] = r[key]
+      return row
+    })
+    if (automatic && edited) return
+    if (fields.some(id => data[id] != null && (typeof data[id] !== 'string' || data[id].length > $(id).maxLength))) throw Error('Check notebook field types and lengths.')
+    if (!automatic && edited && !confirm('Replace the current notebook? Save a local copy first if needed.')) return
+    edited = !automatic
+    for (const id of fields) $(id).value = data[id] || ''
+    if (!$('question').value && typeof data.query === 'string') $('question').value = data.query.slice(0, 500)
+    results = rows
+    $('search').value = ''
+    $('numbers').ariaPressed = 'false'
+    $('numbers').textContent = 'Numbers only'
+    $('request').hidden = true
+    render(); compare()
+  }
+  function error(e) { $('notice').textContent = 'Could not open evidence. ' + e.message }
+  $('search').oninput = render
+  $('numbers').onclick = () => {
+    $('numbers').ariaPressed = $('numbers').ariaPressed !== 'true'
+    $('numbers').textContent = $('numbers').ariaPressed === 'true' ? 'Show all' : 'Numbers only'
+    render()
+  }
+  for (const id of fields) $(id).oninput = () => { edited = true; compare() }
+  $('open').onclick = () => $('file').click()
+  $('file').onchange = () => {
+    const file = $('file').files[0]
+    if (file) load(file).catch(error)
+    $('file').value = ''
+  }
+  $('example').onclick = () => {
+    if (edited || results.length) return void ($('notice').textContent = 'Open the example in a fresh notebook to keep your current work.')
+    edited = true
+    $('question').value = 'How do recall scores compare after spaced practice?'
+    $('plan').value = 'Illustrative data. Each learner tries two matched lists, one per method. Counterbalance order, use the same study time, then test both after a week.'
+    $('metric').value = 'Recall (%) · A cramming, B spaced practice'
+    $('a').value = '60, 68, 52, 84, 78, 70'
+    $('b').value = '72, 70, 75, 80, 81, 76'
+    compare()
+  }
+  $('brief').onclick = () => {
+    $('request').hidden = false
+    $('request').value = 'Research this question: ' + $('question').value + '\n' + $('plan').value +
+      '\nFind relevant primary sources and contrary evidence. Check the dates, populations, denominators and units of each statistic. Publish evidence.json alongside this page, keeping existing files, with question, plan and results. Each result needs title, source_url, retrieved_at and a short snippet summarizing the finding and limitations. Include only sources cleared for this audience.'
+    $('request').select()
+  }
+  $('save').onclick = () => {
+    const data = Object.fromEntries(fields.map(id => [id, $(id).value]))
+    const blob = new Blob([JSON.stringify({ ...data, results })], { type: 'application/json' })
+    if (blob.size > limit) return void ($('notice').textContent = 'Reduce notes or sources to fit 1 MiB before saving.')
+    download('notebook.json', blob)
+  }
+  render(); compare()
+  if (!preview) fetch('evidence.json').then(async r => {
+    if (r.status === 404) return
+    if (!r.ok || +r.headers.get('Content-Length') > limit) throw Error('Check evidence.json and its size.')
+    await load(await r.blob(), true)
+  }).catch(error)
+}
+</script>

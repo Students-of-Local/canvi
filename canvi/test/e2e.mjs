@@ -1463,6 +1463,222 @@ await test('tailnet backup: verified copies, retention and restore beside live d
   await p.close()
 })
 
+// Do uses private, ordinary pages and the same sandbox as the CLI.
+async function startDo(starter) {
+  const p = await browser.open(url + '/?type=page')
+  await p.waitFor(`!!document.getElementById('new-do')`)
+  await p.eval(`document.querySelector('.side summary.go').click(); document.getElementById('new-do').click(); document.getElementById('do-${starter}').click()`)
+  await p.waitFor(`!!document.getElementById('page-code')`)
+  return p
+}
+await test('Do: edit plain pages, retain assets and reject stale drafts', async () => {
+  const p = await startDo('blank')
+  await p.waitForFrame(`!!document.getElementById('count')`)
+  const id = await p.eval(`location.pathname.split('/').pop()`)
+  const read = async () => (await http('GET', '/api/a/' + id)).json()
+  assert.equal((await read()).access, 'private')
+  assert.equal((await read()).caps?.length || 0, 0)
+  const edit = async () => {
+    await p.eval(`document.getElementById('page-code').click()`)
+    await p.waitFor(`document.querySelector('dialog.code textarea')?.readOnly === false`)
+  }
+  const submit = () => p.eval(`document.querySelector('dialog.code .go').click()`)
+  await edit()
+  assert.ok((await http('POST', '/api/a/' + id + '/v?base=1&caps=db', { body: JSON.stringify({ files: { 'sibling.txt': 'keep' } }) })).ok)
+  await p.eval(`document.querySelector('dialog.code textarea').value = '<h1>draft</h1>'`)
+  await submit()
+  await p.waitFor(`document.querySelector('dialog.code p')?.textContent.includes('newer')`)
+  assert.equal(await p.eval(`document.querySelector('dialog.code textarea').value`), '<h1>draft</h1>')
+  await p.eval(`document.querySelector('dialog.code').close()`)
+  await p.waitFor(`document.querySelector('select[title=Versions]').value === '2'`)
+  await edit()
+  await p.eval(`document.querySelector('dialog.code textarea').value = '<body><script>document.body.dataset.ran = "yes"</script>'`)
+  await submit()
+  await p.waitForFrame(`document.body.dataset.ran === 'yes'`)
+  assert.equal(await p.eval(`!!document.body.dataset.ran`), false)
+  assert.equal((await read()).head, 3)
+  assert.deepEqual((await read()).caps, ['db'])
+  assert.equal(canvi(['get', id, 'sibling.txt']), 'keep')
+  await p.close()
+  canvi(['share', id, '--grant', 'guest@test=view'])
+  const viewer = await browser.open(url + '/a/' + id, { 'X-Dev-User': 'guest@test' })
+  await viewer.waitForFrame(`document.body.dataset.ran === 'yes'`)
+  assert.equal(await viewer.eval(`!!document.getElementById('page-code')`), false)
+  await viewer.close()
+  const doc = await browser.open(url + '/a/' + idOf(canvi(['new', 'doc'])))
+  await doc.waitForFrame(`!!document.getElementById('doc')`)
+  assert.equal(await doc.eval(`!!document.getElementById('page-code')`), false)
+  await doc.close()
+})
+
+await test('Do: retry the same initial publication without clobbering another revision', async () => {
+  for (const lost of [false, true]) {
+    const p = await browser.open(url + '/?type=page')
+    await p.waitFor(`!!document.getElementById('new-do')`)
+    await p.eval(`(() => {
+      const original = window.fetch
+      window.created = []
+      window.fetch = async (path, init) => {
+        if (path === '/api/a' && init?.method === 'POST') {
+          const response = await original(path, init)
+          created.push((await response.clone().json()).artifact.id)
+          return response
+        }
+        if (path.endsWith('/v?base=0') && !window.dropped) {
+          window.dropped = true
+          if (${lost}) await original(path, init)
+          throw Error('Interrupted')
+        }
+        return original(path, init)
+      }
+      document.getElementById('new-do').click()
+      document.getElementById('do-blank').click()
+    })()`)
+    await p.waitFor(`document.querySelector('.starters p')?.textContent.includes('retry')`)
+    const id = await p.eval(`created[0]`)
+    if (lost) assert.ok((await http('POST', '/api/a/' + id + '/v?base=1', { body: JSON.stringify({ files: { 'index.html': 'intervening' } }) })).ok)
+    await p.eval(`document.getElementById('do-blank').click()`)
+    if (lost) {
+      await p.waitFor(`!!document.querySelector('.starters a')`)
+      assert.equal(canvi(['get', id, 'index.html']), 'intervening')
+    } else await p.waitForFrame(`!!document.getElementById('count')`)
+    assert.deepEqual(await p.eval(`created`), [id])
+    assert.equal((await (await http('GET', '/api/a/' + id)).json()).head, lost ? 2 : 1)
+    await p.close()
+  }
+})
+
+await test('Do: repeat a seeded simulation, compare trials and verify numerical models', async () => {
+  const p = await startDo('cells')
+  await p.waitForFrame(`document.querySelectorAll('#runs button').length === 1`)
+  await p.frame(`$('sweep').click()`)
+  assert.equal(await p.frame(`trials.length`), 4)
+  assert.deepEqual(await p.frame(`trials[0].counts`), await p.frame(`trials[1].counts`))
+  assert.notDeepEqual(await p.frame(`trials[1].counts`), await p.frame(`trials[2].counts`))
+  assert.deepEqual(await p.frame(`simulate(0, 100, 2, 'Life').counts`), [8192, 0, 0])
+  await p.frame(`window.download = (n,b) => window.saved = b; $('notes').value = 'A'; $('export').click()
+    $('notes').value = 'B'; const dt = new DataTransfer(); dt.items.add(new File([saved], 'plan.json')); $('file').files = dt.files; $('file').dispatchEvent(new Event('change'))`)
+  await p.waitForFrame(`$('notes').value === 'A' && $('status').textContent.includes('Recomputed 4')`)
+  await p.resize(390, 844)
+  await p.waitForFrame(`innerWidth <= 390 && document.documentElement.scrollWidth <= innerWidth`)
+  await p.close()
+  const math = await startDo('math')
+  await math.waitForFrame(`!!document.getElementById('values')`)
+  await math.frame(`$('formula').value = 'x^2'; $('hi').value = '3'; $('probe').value = '2'; calculate()`)
+  assert.match(await math.frame(`$('values').textContent`), /Derivative ≈ 4\.0+[\s\S]*Integral ≈ 9\.0+/)
+  await math.frame(`$('formula').value = 'oops(x)'; calculate()`)
+  assert.equal(await math.frame(`$('csv').disabled`), true)
+  await math.close()
+  const physics = await startDo('mechanics')
+  await physics.waitForFrame(`typeof pendulum === 'function' && document.querySelector('#results').textContent.includes('2.152875')`)
+  assert.ok(await physics.frame(`pendulum(1,9.81,60,120).error < 1e-6 && pendulum(1,9.81,60,240).drift < pendulum(1,9.81,60,120).drift / 10`))
+  await physics.frame(`$('angle').value = 90; $('settings').requestSubmit()`)
+  assert.equal(await physics.frame(`document.querySelectorAll('#trials p').length`), 2)
+  await physics.close()
+})
+
+await test('Do: decode a recorded animation and a trimmed, color-inverted video export', async () => {
+  const motion = await startDo('animation')
+  await motion.waitForFrame(`!!document.getElementById('record')`)
+  if (!await motion.frame(`!!window.MediaRecorder && !!HTMLCanvasElement.prototype.captureStream`)) {
+    await motion.frame(`$('record').click()`)
+    await motion.waitForFrame(`$('status').textContent.includes('cannot record')`)
+    return motion.close()
+  }
+  const capture = `window.download = (name, blob) => {
+    const reader = new FileReader()
+    reader.onload = () => { window.recording = reader.result }
+    reader.readAsDataURL(blob)
+  }`
+  await motion.frame(`${capture}; $('seconds').value = 2; $('record').click()`)
+  await motion.waitForFrame(`!!window.recording`)
+  const recorded = await motion.frame(`recording`)
+  await motion.close()
+  const clip = await startDo('video')
+  await clip.waitForFrame(`!!document.getElementById('export')`)
+  await clip.frame(`${capture}; window.openMovie = data => {
+    const dt = new DataTransfer(), bytes = Uint8Array.from(atob(data.split(',')[1]), c => c.charCodeAt(0))
+    dt.items.add(new File([bytes], 'motion.webm', { type: data.split(';')[0].slice(5) }))
+    $('file').files = dt.files
+    $('file').dispatchEvent(new Event('change'))
+  }; openMovie(${JSON.stringify(recorded)})`)
+  await clip.waitForFrame(`!$('export').disabled`)
+  assert.ok(await clip.frame(`video.duration > 1.5 && video.duration < 2.6`))
+  const sample = t => clip.frame(`(async () => {
+    video.currentTime = ${t}
+    await wait('seeked')
+    const small = document.createElement('canvas').getContext('2d')
+    small.drawImage(video, 0, 0, 64, 36)
+    return [...small.getImageData(0, 0, 64, 36).data]
+  })()`)
+  const first = await sample(.2), second = await sample(.8)
+  assert.ok(first.some((v, i) => Math.abs(v - second[i]) > 20))
+  assert.ok(first[0] < 50)
+  await clip.frame(`$('start').value = 1; $('end').value = .5; $('export').click()`)
+  assert.match(await clip.frame(`$('status').textContent`), /selection/)
+  await clip.frame(`$('start').value = .25; $('end').value = 1.05; $('look').value = 'invert(1)'; $('export').click()`)
+  await clip.waitForFrame(`!!window.recording`)
+  await clip.frame(`openMovie(recording)`)
+  await clip.waitForFrame(`!$('export').disabled`)
+  assert.ok(await clip.frame(`video.duration > .45 && video.duration < 1.25`))
+  assert.ok((await sample(.2))[0] > 200)
+  await clip.close()
+})
+
+await test('Do: an unconfirmed creation prompts reconciliation and cannot create duplicates on retry', async () => {
+  const p = await browser.open(url + '/')
+  await p.waitFor(`!!document.getElementById('new-do')`)
+  await p.eval(`(() => {
+    const original = window.fetch
+    window.created = 0
+    window.fetch = async (path, init) => {
+      const r = await original(path, init)
+      if (path === '/api/a' && init?.method === 'POST') {
+        window.created++
+        throw Error('Response lost')
+      }
+      return r
+    }
+    document.getElementById('new-do').click()
+    document.getElementById('do-blank').click()
+  })()`)
+  await p.waitFor(`document.querySelector('.starters p')?.textContent.includes('Recent')`)
+  assert.equal(await p.eval(`document.getElementById('do-blank').click(); created`), 1)
+  await p.close()
+})
+
+await test('Do: research sources stay inert, paired results and agent updates', async () => {
+  const p = await startDo('research')
+  const id = await p.eval(`location.pathname.split('/').pop()`)
+  await p.waitForFrame(`!!document.getElementById('notice')`)
+  const payload = { query: 'Recall', results: [
+    { title: '<img src=x>', source_url: 'javascript:alert(1)', snippet: '<mark>Recall</mark> 18%', version: 2 },
+    { title: 'Review', source_url: 'https://example.org/', snippet: 'Context' },
+  ] }
+  await p.frame(`(() => {
+    const d = new DataTransfer()
+    d.items.add(new File([${JSON.stringify(JSON.stringify(payload))}], 'library.json'))
+    $('file').files = d.files; $('file').dispatchEvent(new Event('change'))
+  })()`)
+  await p.waitForFrame(`document.querySelectorAll('article').length === 2`)
+  assert.equal(await p.frame(`$('question').value === 'Recall' && !$('sources').querySelector('img, a')`), true)
+  await p.frame(`$('numbers').click(); $('a').value = '60, 80'; $('b').value = '70, 90'; $('b').dispatchEvent(new Event('input'))`)
+  assert.equal(await p.frame(`document.querySelectorAll('article').length`), 1)
+  assert.match(await p.frame(`$('report').textContent`), /Mean change +10/)
+  const dir = join(tmp, 'research-results')
+  mkdirSync(dir); await p.downloads(dir)
+  await p.frame(`$('save').click()`)
+  await until('notebook', async () => existsSync(join(dir, 'notebook.json')))
+  const saved = JSON.parse(readFileSync(join(dir, 'notebook.json')))
+  assert.equal(saved.results[0].snippet, 'Recall 18%')
+  assert.equal(saved.results[0].version, 2)
+  assert.ok((await http('POST', '/api/a/' + id + '/v?base=1', { body: JSON.stringify({ files: { 'evidence.json': JSON.stringify({ ...saved, question: 'Updated' }) } }) })).ok)
+  await p.waitForFrame(`document.getElementById('question')?.value === 'Updated'`)
+  assert.equal(await p.frame(`document.querySelectorAll('article').length === 2 && !$('sources').querySelector('img, a')`), true)
+  assert.match(await p.frame(`$('report').textContent`), /Mean change +10/)
+  await p.close()
+})
+
 if (failed && cp) console.log('editor status: ' + (await status().catch(() => '?')) + '\nconsole:\n' + cp.logs.join('\n'))
 browser.close()
 procs.forEach(p => p.kill())

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My page</title>
+<style>
+  body { background: #151515; color: white; font: 16px/1.5 system-ui; margin: 10vw; }
+  button { padding: 10px 16px; border: none; border-radius: 8px; font: inherit; cursor: pointer; }
+</style>
+<h1>My page</h1>
+<p>Open Code to change this page or replace it with your own HTML, CSS and JavaScript.</p>
+<button id="count">Clicked 0 times</button>
+<script>
+  const button = document.getElementById('count')
+  let clicks = 0
+  button.onclick = () => button.textContent = 'Clicks: ' + ++clicks
+</script>

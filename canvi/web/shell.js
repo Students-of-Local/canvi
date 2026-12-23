@@ -155,7 +155,8 @@ async function drawSide(current) {
   fill(side,
     $('div', { className: 'brand' }, $('a', { className: 'logo', href: '/', onclick: nav }, $('i'), 'Canvi'), toggle()),
     $('details', { className: 'pop' }, $('summary', { className: 'go', textContent: 'New' }),
-      $('div', { className: 'sheet' }, name, $('div', { className: 'menu' }, types.map(t => $('button', { onclick: () => create(t, name.value) }, $('span', { textContent: t.title }), $('span', { className: 'dim', textContent: FOR[t.id] })))))),
+      $('div', { className: 'sheet' }, name, $('div', { className: 'menu' }, types.map(t => $('button', { onclick: () => create(t, name.value) }, $('span', { textContent: t.title }), $('span', { className: 'dim', textContent: FOR[t.id] }))),
+        $('button', { id: 'new-do', onclick: () => startDo(name.value) }, $('span', { textContent: 'Do' }), $('span', { className: 'dim', textContent: 'Custom page' }))))),
     $('div', { className: 'scroll' },
       $('nav', { className: 'menu' }, link('/', !current && ![...q.keys()].length, 'All', Object.values(s.kinds).reduce((n, k) => n + k, 0)),
         [{ id: 'page', title: 'Pages' }, ...types].map(t => link('/?type=' + t.id, at('type') === t.id, t.title, s.kinds[t.id]))),
@@ -388,6 +389,91 @@ function backups() {
   dlg.showModal()
 }
 
+// Do creates an ordinary page. The shell handles source as text only.
+// Every starter runs under the same sandbox and version rules as a published page.
+function startDo(title) {
+  const choices = [
+    ['blank', 'Blank page', 'Write HTML, CSS and JavaScript'],
+    ['cells', 'Cellular lab', 'Plan a simulation and compare runs'],
+    ['mechanics', 'Mechanics', 'Test a physical model against a prediction'],
+    ['research', 'Research', 'Map evidence and compare trials'],
+    ['math', 'Math lab', 'Graph a function and calculate its integral'],
+    ['animation', 'Motion studio', 'Animate a scene and record a loop'],
+    ['video', 'Video editor', 'Trim and style a local clip'],
+  ]
+  let id, busy = false
+  const note = $('p', { className: 'dim', role: 'status', textContent: 'Choose a starting point. Edit the code any time.' })
+  const dlg = $('dialog', { className: 'dialog starters', onclose: () => dlg.remove(), oncancel: e => busy && e.preventDefault() })
+  const cancel = $('button', { textContent: 'Cancel', onclick: () => dlg.close() })
+  const part = async key => {
+    const r = await fetch('/_/do/' + key + '.txt')
+    if (!r.ok) throw new Error('Could not load the starter. Try again.')
+    return r.text()
+  }
+  async function start(key, name, button) {
+    if (busy) return
+    busy = cancel.disabled = true
+    buttons.forEach(b => b.disabled = true)
+    note.textContent = 'Opening…'
+    let creating = false
+    try {
+      const sections = key === 'blank' ? [key] : ['head', ...(['video', 'animation'].includes(key) ? ['record'] : []), key]
+      const html = (await Promise.all(sections.map(part))).join('\n')
+      creating = !id
+      id ??= (await api('POST', '/a', { title: title.trim() || name })).artifact.id
+      creating = false
+      await api('POST', '/a/' + id + '/v?base=0', { files: { 'index.html': html } })
+      dlg.close()
+      go('/a/' + (fresh = id))
+    } catch (e) {
+      busy = cancel.disabled = false
+      if (creating && !e.status) {
+        note.textContent = 'The server did not confirm creation. Check Recent before starting another page.'
+      } else if (e.status === 409 && id) {
+        fill(note, 'This page already has a version. ', $('a', { href: '/a/' + id, textContent: 'Open it' }))
+      } else {
+        note.textContent = e.message + (id ? ' Select the same starter to retry.' : '')
+        buttons.forEach(b => b.disabled = !!id && b !== button)
+      }
+    }
+  }
+  const buttons = choices.map(([key, name, hint]) => $('button', { id: 'do-' + key, onclick: e => start(key, name, e.currentTarget) },
+    $('b', { textContent: name }), $('span', { textContent: hint, className: 'dim' })))
+  fill(dlg, $('h3', { textContent: 'Do' }), note, $('div', { className: 'choices' }, buttons), $('div', { className: 'row' }, $('span', { className: 'grow' }), cancel))
+  main.append(dlg)
+  dlg.showModal()
+}
+
+async function editPage(id, base, run) {
+  const source = $('textarea', { spellcheck: false, wrap: 'off', 'aria-label': 'Page source', readOnly: true })
+  const note = $('p', { className: 'dim', role: 'status', textContent: 'Loading…' })
+  const done = $('button', { textContent: 'Cancel', onclick: () => dlg.close() })
+  const save = $('button', { className: 'go', textContent: 'Save and run', disabled: true, onclick: async () => {
+    source.readOnly = save.disabled = done.disabled = true
+    try {
+      await api('POST', '/a/' + id + '/v?base=' + base, { files: { 'index.html': source.value } })
+      dlg.close()
+      run()
+    } catch (e) {
+      source.readOnly = done.disabled = false
+      save.disabled = e.status === 409
+      note.textContent = save.disabled ? 'A newer version exists. Copy your changes and reopen Code.' : e.message
+    }
+  } })
+  const dlg = $('dialog', { className: 'dialog code', onclose: () => dlg.remove(), oncancel: e => done.disabled && e.preventDefault() },
+    $('h3', { textContent: 'index.html · v' + base }), source, note, $('div', { className: 'row' }, done, $('span', { className: 'grow' }), save))
+  main.append(dlg)
+  dlg.showModal()
+  try {
+    const r = await fetch('/api/a/' + id + '/f/index.html?v=' + base)
+    if (!r.ok) throw new Error('Could not read this version.')
+    source.value = await r.text()
+    note.textContent = 'Saving publishes a version to everyone with access. Only run code you trust.'
+    source.readOnly = save.disabled = false
+    source.focus()
+  } catch (e) { note.textContent = e.message }
+}
+
 // ---- viewer
 
 async function viewer(id) {
@@ -492,6 +578,7 @@ async function viewer(id) {
       $('span', { className: 'grow' }),
       here.map(l => $('span', { className: 'who', title: l + ' is here', textContent: l[0].toUpperCase() })),
       last && $('span', { className: 'dim', textContent: 'last published from ' + last }),
+      !a.type && !old && canEdit() && $('button', { id: 'page-code', textContent: 'Code', onclick: () => editPage(id, view.v, load) }),
       $('details', { className: 'pop' }, $('summary', { textContent: saving ? 'Saving…' : 'Save' }),
         $('div', { className: 'sheet menu' }, ['PNG', 'PDF', 'Print'].map(k => $('button', { textContent: k, disabled: !!saving, onclick: () => saveAs(k.toLowerCase()) })),
           !a.type && $('a', { href: `/api/a/${id}/f/index.html?v=${view.v}`, download: fileName() + '.html', textContent: 'HTML' }))),

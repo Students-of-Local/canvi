@@ -1,0 +1,22 @@
+<script>
+// Encode the rendered canvas at playback speed. No file is uploaded.
+async function record(canvas, name, render) {
+  if (!window.MediaRecorder || !canvas.captureStream) throw Error('This browser cannot record a canvas.')
+  const stream = canvas.captureStream(30), chunks = []
+  try {
+    const recorder = new MediaRecorder(stream, { videoBitsPerSecond: 6000000 })
+    const ready = new Promise((resolve, reject) => {
+      recorder.onerror = e => reject(e.error || Error('Video encoding failed.'))
+      recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data) }
+      recorder.onstop = resolve
+    })
+    recorder.start()
+    try { await Promise.race([render(), ready]) }
+    finally { if (recorder.state !== 'inactive') recorder.stop() }
+    await ready
+    if (!chunks.length) throw Error('No frames recorded. Keep the window visible and try again.')
+    const type = chunks[0].type
+    download(name + (type.includes('mp4') ? '.mp4' : '.webm'), new Blob(chunks, { type }))
+  } finally { for (const track of stream.getTracks()) track.stop() }
+}
+</script>

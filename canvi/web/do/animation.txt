@@ -1,0 +1,93 @@
+<title>Motion studio</title>
+<main>
+  <header><h1>Motion studio</h1><button class="primary" id="record">Export loop</button></header>
+  <div class="split">
+    <div class="panel">
+      <canvas id="canvas" width="1280" height="720" aria-label="Particle orbits"></canvas>
+      <div class="row"><button id="toggle">Play</button><input style="flex:1" id="time" type="range" min="0" max="1000" value="0" aria-label="Timeline"><output id="clock"></output></div>
+    </div>
+    <form class="panel" id="options">
+      <label>Title<input id="title" value="Orbit" maxlength="50"></label>
+      <label>Palette<select id="palette"><option value="155">Lagoon</option><option value="25">Sunset</option><option value="260">Iris</option></select></label>
+      <label>Layers<input id="layers" type="range" min="2" max="36" value="18"></label>
+      <label>Loop length (seconds)<input id="seconds" type="number" min="1" max="30" step=".5" value="6" required></label>
+      <p class="muted" id="status" role="status">1280 × 720 · silent video · up to 30 fps. Keep this window visible through export.</p>
+    </form>
+  </div>
+</main>
+<script>
+const canvas = $('canvas'), ctx = canvas.getContext('2d'), tau = 2 * Math.PI
+const duration = () => Math.max(1, Math.min(30, +$('seconds').value))
+let frame, start
+function draw(t) {
+  const angle = t * tau, hue = +$('palette').value
+  const gradient = ctx.createRadialGradient(640, 320, 0, 640, 320, 650)
+  gradient.addColorStop(0, 'hsl(' + hue + ' 55% 15%)')
+  gradient.addColorStop(1, '#05080e')
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.save()
+  ctx.translate(640, 320)
+  ctx.globalCompositeOperation = 'lighter'
+  for (let i = 0; i < +$('layers').value; i++) {
+    const a = angle + i * .18, b = angle * 2 + i * .24
+    ctx.save()
+    ctx.rotate(a)
+    ctx.scale(1, .45 + .28 * Math.sin(b))
+    ctx.beginPath()
+    ctx.ellipse(0, 0, 284, 252, 0, 0, tau)
+    ctx.lineWidth = 2.5
+    ctx.strokeStyle = 'hsl(' + (hue + i * 3) + ' 85% 55% / .5)'
+    ctx.stroke()
+    ctx.restore()
+    ctx.fillStyle = 'hsl(' + (hue + i * 2) + ' 90% 66%)'
+    ctx.beginPath()
+    ctx.arc(Math.cos(a) * 284, Math.sin(a) * 284, 3 + 2 * Math.cos(b), 0, tau)
+    ctx.fill()
+  }
+  ctx.restore()
+  ctx.font = '500 48px system-ui'
+  ctx.textAlign = 'center'
+  ctx.fillStyle = '#fff'
+  ctx.fillText($('title').value, 640, 675, 1160)
+  $('time').value = t * 1000
+  $('clock').textContent = (t * duration()).toFixed(2) + ' s'
+}
+function pause() { cancelAnimationFrame(frame); frame = null; $('toggle').textContent = 'Play' }
+function play() {
+  if (frame) return pause()
+  start = performance.now() - +$('time').value * duration()
+  function tick(now) {
+    draw(Math.max(0, now - start) / 1000 / duration() % 1)
+    frame = requestAnimationFrame(tick)
+  }
+  $('toggle').textContent = 'Pause'
+  frame = requestAnimationFrame(tick)
+}
+$('toggle').onclick = play
+$('options').onsubmit = e => e.preventDefault()
+$('options').oninput = $('time').oninput = () => { pause(); draw(+$('time').value / 1000) }
+$('record').onclick = async () => {
+  if (!$('options').reportValidity()) return
+  pause()
+  const controls = document.querySelectorAll('input,select,button')
+  controls.forEach(el => el.disabled = true)
+  $('status').textContent = 'Recording…'
+  try {
+    await record(canvas, 'motion', async () => {
+      const from = performance.now()
+      let t = 0
+      do {
+        if (document.hidden) throw Error('Keep the window visible through export.')
+        draw(t)
+        await new Promise(requestAnimationFrame)
+        t = (performance.now() - from) / 1000 / duration()
+      } while (t < 1)
+    })
+    $('status').textContent = 'Export complete.'
+  } catch (e) { $('status').textContent = e.message }
+  finally { controls.forEach(el => el.disabled = false) }
+}
+draw(0)
+if (!preview && !matchMedia('(prefers-reduced-motion: reduce)').matches) play()
+</script>

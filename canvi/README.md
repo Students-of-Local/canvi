@@ -28,6 +28,19 @@ editor with a `base` file and its own instructions, nothing else), `doc` (one
 HTML fragment, written in place in a rich-text editor), `sheet` and `whiteboard` (rows and shapes kept
 as Docs, so several people edit at once).
 
+**New > Do** starts an ordinary page in Pages. Its editors can open **Code**,
+change index.html and press **Save and run**. This makes a new version and
+keeps other files and existing capabilities. The shell only shows the source
+as text. The page runs inside the existing sandbox. New starters request no
+capabilities. Anyone with edit access can publish scripts for other viewers.
+
+Cellular lab saves a JSON experiment locally and recomputes saved trials on
+import. Mechanics exports time samples. Math lab uses numerical estimates for
+smooth functions. The media starters record a canvas in real time, without
+sound. Recording requires a browser with canvas capture and MediaRecorder.
+Clip input, edits and experiment results stay in that browser session unless
+downloaded. The Code button saves source, not running state.
+
 There is one HTTP API. The command line, the web page and the code inside a
 published page all use it and nothing else. Comments are docs in a
 `_comments` collection. The design canvas is an ordinary artifact that other
