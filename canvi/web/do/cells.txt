@@ -87,13 +87,16 @@ function display({ counts, frames }, animate) {
   }
   draw()
 }
+const fields = ['seed', 'fill', 'steps', 'rule']
+const planned = () => fields.map(id => id === 'rule' ? $(id).value : $(id).valueAsNumber)
+const restore = inputs => fields.forEach((id, k) => $(id).value = inputs[k])
 function compare() {
   $('runs').replaceChildren(...trials.map(({ inputs, counts }, i) => {
     const row = document.createElement('button'), [seed, fill, steps, rule] = inputs
     row.textContent = rule + ' · seed ' + seed + ' · ' + fill + '% · ' + steps + ' steps · ' + counts.at(-1) + ' live' +
       (i ? ' · Δ ' + (counts.at(-1) - trials[0].counts.at(-1)) + ' vs first' : '')
     row.onclick = () => {
-      ;['seed', 'fill', 'steps', 'rule'].forEach((id, k) => $(id).value = inputs[k])
+      restore(inputs)
       display(simulate(...inputs), true)
     }
     return row
@@ -105,7 +108,7 @@ function run(all = false, animate = true) {
   if (trials.length + rules.length > 30) return $('status').textContent = 'Trial limit reached. Save and reopen the page for a new experiment.'
   const start = performance.now()
   for (const rule of rules) {
-    const inputs = [+ $('seed').value, + $('fill').value, + $('steps').value, rule], result = simulate(...inputs)
+    const inputs = [...planned().slice(0, 3), rule], result = simulate(...inputs)
     trials.push({ inputs, counts: result.counts })
     display(result, animate)
   }
@@ -114,7 +117,11 @@ function run(all = false, animate = true) {
 }
 $('plan').onsubmit = e => { e.preventDefault(); run() }
 $('sweep').onclick = () => run(true)
-$('export').onclick = () => download('experiment.json', new Blob([JSON.stringify({ question: $('question').value, notes: $('notes').value, trials })], { type: 'application/json' }))
+$('export').onclick = () => {
+  if (!$('plan').reportValidity()) return
+  const plan = { question: $('question').value, notes: $('notes').value, pending: planned(), trials }
+  download('experiment.json', new Blob([JSON.stringify(plan)], { type: 'application/json' }))
+}
 $('load').onclick = () => $('file').click()
 $('file').onchange = async () => {
   const file = $('file').files[0]
@@ -128,11 +135,16 @@ $('file').onchange = async () => {
       if (!Array.isArray(inputs) || inputs.length !== 4 || typeof inputs[3] !== 'string') throw Error()
       return { inputs, counts: simulate(...inputs).counts }
     })
+    if (data.pending !== undefined) {
+      if (!Array.isArray(data.pending) || data.pending.length !== 4 || typeof data.pending[3] !== 'string') throw Error()
+      simulate(...data.pending)
+    }
     trials = restored
     $('question').value = data.question.slice(0, 500)
     $('notes').value = data.notes.slice(0, 4000)
     compare()
     $('runs').lastChild.click()
+    if (data.pending) restore(data.pending)
     $('status').textContent = 'Recomputed ' + trials.length + ' trials from the saved inputs.'
   } catch { $('status').textContent = 'Select a saved experiment JSON file up to 250 KB.' }
 }

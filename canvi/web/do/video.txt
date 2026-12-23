@@ -29,7 +29,7 @@ const statusLine = $('status'), controls = document.querySelectorAll('input,sele
 video.muted = video.playsInline = true
 const filters = 'filter' in ctx
 for (const option of $('look').options) option.disabled = !filters && option.value !== 'none'
-let playing = false
+let playback
 function draw() {
   const w = canvas.width, h = canvas.height
   if (!video.videoWidth) {
@@ -40,6 +40,8 @@ function draw() {
     return
   }
   const z = +$('zoom').value
+  ctx.fillStyle = '#000'
+  ctx.fillRect(0, 0, w, h)
   if (filters) ctx.filter = $('look').value
   ctx.drawImage(video, (1-z)*w/2, (1-z)*h/2, w*z, h*z)
   if (filters) ctx.filter = 'none'
@@ -101,12 +103,16 @@ video.addEventListener('seeked', draw)
 $('options').oninput = draw
 $('options').onsubmit = e => e.preventDefault()
 async function play(save) {
-  if (playing) { playing = false; return }
+  if (playback) {
+    $('play').disabled = true
+    playback.abort(Error('Paused.'))
+    return
+  }
   const a = +$('start').value, b = +$('end').value
   if (!$('options').reportValidity()) return
   if (a >= b || b - a > 60) return statusLine.textContent = 'Choose a selection between 0 and 60 seconds long.'
   if ($('look').value !== 'none' && !filters) return statusLine.textContent = 'This browser only supports Original.'
-  playing = true
+  playback = new AbortController()
   controls.forEach(el => el.disabled = save || el !== $('play'))
   $('play').textContent = save ? 'Play selection' : 'Pause'
   statusLine.textContent = save ? 'Recording…' : 'Playing…'
@@ -114,11 +120,17 @@ async function play(save) {
     video.currentTime = a
     await wait('seeked')
     draw()
-    async function render(signal) {
-      signal?.addEventListener('abort', () => video.pause(), { once: true })
-      await video.play()
+    async function render(signal = playback.signal) {
+      signal.throwIfAborted()
+      let timeout
+      try {
+        await Promise.race([video.play(), new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(Error('Playback stalled. Try a different clip.')), 10000)
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })])
+      } finally { clearTimeout(timeout) }
       const begin = performance.now()
-      while (playing && !video.ended && video.currentTime < b) {
+      while (!video.ended && video.currentTime < b) {
         if (video.error || performance.now() - begin > (b - a + 3) * 1000) throw Error('Playback stalled. Try a different clip.')
         if (document.hidden) throw Error('Keep the window visible through export.')
         draw()
@@ -130,7 +142,7 @@ async function play(save) {
     statusLine.textContent = save ? 'Export complete.' : 'Paused.'
   } catch (e) { statusLine.textContent = e.message }
   finally {
-    playing = false
+    playback = null
     video.pause()
     controls.forEach(el => el.disabled = false)
     $('play').textContent = 'Play selection'

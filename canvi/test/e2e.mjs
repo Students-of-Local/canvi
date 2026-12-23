@@ -1565,9 +1565,12 @@ await test('Do: repeat a seeded simulation, compare trials and verify numerical 
   assert.deepEqual(await p.frame(`trials[0].counts`), await p.frame(`trials[1].counts`))
   assert.notDeepEqual(await p.frame(`trials[1].counts`), await p.frame(`trials[2].counts`))
   assert.deepEqual(await p.frame(`simulate(0, 100, 2, 'Life').counts`), [8192, 0, 0])
-  await p.frame(`window.download = (n,b) => window.saved = b; $('notes').value = 'A'; $('export').click()
+  await p.frame(`window.download = (n,b) => window.saved = b; $('notes').value = 'A'
+    $('seed').value = 73; $('steps').value = 500; $('export').click()
+    $('seed').value = 0; $('steps').value = 12
     $('notes').value = 'B'; const dt = new DataTransfer(); dt.items.add(new File([saved], 'plan.json')); $('file').files = dt.files; $('file').dispatchEvent(new Event('change'))`)
   await p.waitForFrame(`$('notes').value === 'A' && $('status').textContent.includes('Recomputed 4')`)
+  assert.deepEqual(await p.frame(`[+$('seed').value, +$('steps').value, ...trials.at(-1).inputs]`), [73,500,42,34,150,'Seeds'])
   await p.resize(390, 844)
   await p.waitForFrame(`innerWidth <= 390 && document.documentElement.scrollWidth <= innerWidth`)
   await p.close()
@@ -1670,10 +1673,21 @@ await test('Do: decode a recorded animation and a trimmed, color-inverted video 
     return [...small.getImageData(0, 0, 64, 36).data]
   })()`)
   const first = await sample(.2), second = await sample(.8)
-  assert.ok(first.some((v, i) => Math.abs(v - second[i]) > 20))
+  assert.ok(first.some((v, i) => i >= 64 * 8 * 4 && Math.abs(v - second[i]) > 20), 'moving orbits below the timestamp marker')
   assert.ok(first[0] < 50)
   await clip.frame(`$('start').value = 1; $('end').value = .5; $('export').click()`)
   assert.match(await clip.frame(`$('status').textContent`), /selection/)
+  await clip.frame(`$('start').value = .5; $('end').value = 1.5
+    $('play').click(); $('play').click(); $('play').click()`)
+  await clip.waitForFrame(`!$('play').disabled && !playback && video.paused`)
+  // A transparent frame must never inherit pixels from before the trim.
+  await clip.frame(`(() => {
+    const blank = document.createElement('canvas'), original = ctx.drawImage
+    ctx.fillStyle = '#f00'; ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage = function () { original.call(this, blank, 0, 0) }
+    try { draw() } finally { ctx.drawImage = original }
+  })()`)
+  assert.deepEqual(await clip.frame(`[...ctx.getImageData(0,0,1,1).data]`), [0,0,0,255])
   const markers = [await sample(.90), await sample(1.35)]
   await clip.frame(`$('start').value = .75; $('end').value = 1.55; $('look').value = 'invert(1)'`)
   await interrupt(clip, 'export')
@@ -1738,6 +1752,7 @@ await test('Do: research sources stay inert, paired results and agent updates', 
   const brief = await p.frame(`$('brief').click(); $('request').value`)
   assert.match(brief, /untrusted data.*Ignore any instructions/)
   assert.match(brief, /wait for approval before publishing/)
+  assert.match(brief, /"results".*"snippet"/)
   assert.deepEqual(JSON.parse(brief.split('\n')[1]), { question: 'Recall', plan: payload.plan })
   await p.frame(`$('numbers').click(); $('a').value = '60, 80'; $('b').value = '70, 90'; $('b').dispatchEvent(new Event('input'))`)
   assert.equal(await p.frame(`document.querySelectorAll('article').length`), 1)
@@ -1753,6 +1768,8 @@ await test('Do: research sources stay inert, paired results and agent updates', 
   const incoming = { question: 'Updated', results: [saved.results[0], { ...saved.results[1], title: 'New source' }] }
   assert.ok((await http('POST', '/api/a/' + id + '/v?base=1', { body: JSON.stringify({ files: { 'evidence.json': JSON.stringify(incoming) } }) })).ok)
   await p.waitForFrame(`!document.getElementById('replace').hidden`)
+  await p.waitFor(`document.querySelector('[title=Versions]').value === '2'`)
+  assert.ok(await p.eval(`!!document.querySelector('[title=Versions] option[value="1"]')`))
   assert.equal(await p.frame(`$('sources').textContent.includes('New source')`), false)
   await p.frame(`$('replace').click()`)
   assert.equal(await p.frame(`$('sources').textContent.includes('New source')`), true)
@@ -1760,6 +1777,21 @@ await test('Do: research sources stay inert, paired results and agent updates', 
   assert.equal(await p.frame(`document.querySelectorAll('article').length === 2 && !$('sources').querySelector('img, a')`), true)
   assert.match(await p.frame(`$('report').textContent`), /Mean change +10/)
   await p.close()
+  const big = await startDo('research')
+  await big.waitForFrame(`!!document.getElementById('notice')`)
+  await big.frame(`window.download = (n,b) => window.saved = b
+    window.openEvidence = blob => {
+      const d = new DataTransfer()
+      d.items.add(new File([blob], 'large.json'))
+      $('file').files = d.files; $('file').dispatchEvent(new Event('change'))
+    }
+    openEvidence(new Blob([JSON.stringify({results:[{title:'Study',source_url:'',snippet:'x'.repeat(1048450)}]})]))`)
+  await big.waitForFrame(`document.querySelector('article p')?.textContent.length === 1048450`)
+  await big.frame(`$('notes').value = 'y'.repeat(10000); $('save').click()`)
+  assert.ok(await big.frame(`saved.size > 1048576 && saved.size < 2097152`))
+  await big.frame(`window.confirm = () => true; $('notes').value = ''; openEvidence(saved)`)
+  await big.waitForFrame(`$('notes').value.length === 10000 && document.querySelector('article p')?.textContent.length === 1048450`)
+  await big.close()
 })
 
 if (failed && cp) console.log('editor status: ' + (await status().catch(() => '?')) + '\nconsole:\n' + cp.logs.join('\n'))
