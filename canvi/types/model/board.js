@@ -23,6 +23,7 @@ function boardEditor($, can, save, reload, status) {
     shape(socket, 'circle', { r: 5, class: 'well' })
     sockets.set(id, socket)
   }
+  const view = boardView($, shape)
   function component({ kind, from, to }, active) {
     const a = holes.get(from), b = holes.get(to), dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy)
     const g = shape($('boardParts'), 'g', {
@@ -65,8 +66,7 @@ function boardEditor($, can, save, reload, status) {
       el.setAttribute('aria-pressed', id === selected)
       el.setAttribute('tabindex', id === selected ? 0 : -1)
     }
-    $('boardParts').replaceChildren()
-    for (const p of visible) component(p, p === (step ? last : placed))
+    view.update(visible, step ? last : placed, selected, component)
     for (const b of tools) b.ariaPressed = b.dataset.tool === tool
     $('boardPlace').hidden = !can || !!step
     $('boardUndo').hidden = !parts.length && !first
@@ -121,7 +121,7 @@ function boardEditor($, can, save, reload, status) {
       setTool('trace')
     } else { selected = id; paint() }
   }
-  svg.onclick = e => choose(e.target.closest('[data-hole]')?.dataset.hole)
+  svg.onclick = e => { if (!view.dragged(e)) choose(e.target.closest('[data-hole]')?.dataset.hole) }
   svg.onkeydown = e => {
     const id = e.target.dataset.hole
     if (!id) return
