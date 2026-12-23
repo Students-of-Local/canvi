@@ -327,7 +327,7 @@ const row = (...children) => {
   return r
 }
 const fmt = n => +n.toPrecision(12)
-let result, revision = 0, plan, custom
+let result, revision = 0, plan, custom, beforeJSON
 function message(text, error = false) {
   $('state').textContent = text
   $('state').className = 'muted' + (error ? ' bad' : '')
@@ -476,6 +476,8 @@ function inputs(openStep) {
   else root.append(notes)
 }
 function panel(id, title) {
+  // A published procedure and a preset can be inspected without replacing My plan.
+  if (id === 'json') beforeJSON ??= { text: $('source').value, index: $('preset').selectedIndex, custom }
   for (const view of $('content').children) view.hidden = view.id !== id
   $('heading').textContent = title
   $('panel').querySelector('footer').hidden = !['inputs', 'json'].includes(id)
@@ -678,6 +680,7 @@ async function run() {
     })
     if (id !== revision) return
     const elapsed = performance.now() - start
+    beforeJSON = undefined
     result = next
     plan = next.plan
     $('inputs').inert = false
@@ -717,11 +720,13 @@ async function run() {
   }
 }
 function draft(text) {
+  beforeJSON = undefined
   invalidate()
   $('source').value = text
   $('inputs').inert = true
 }
 function choose() {
+  beforeJSON = undefined
   if ($('preset').selectedIndex === examples.length + 1) {
     plan = { title: '', assumptions: '', copies: 1, stages: [{ name: '', instruction: '' }] }
     $('inputs').inert = false
@@ -738,7 +743,14 @@ function choose() {
 $('stop').onclick = () => { invalidate(); message('Stopped. Change inputs or run again.') }
 $('run').onclick = $('apply').onclick = run
 $('source').oninput = () => { invalidate(); remember(); $('inputs').inert = true }
-$('undo').onclick = () => { draft(JSON.stringify(plan, null, 2)); remember(); run() }
+$('undo').onclick = () => {
+  if (!beforeJSON) return
+  custom = beforeJSON.custom
+  $('preset').options[examples.length].disabled = custom === undefined
+  $('preset').selectedIndex = beforeJSON.index
+  draft(beforeJSON.text)
+  run()
+}
 $('open').onclick = () => $('file').click()
 $('file').onchange = async () => {
   const f = $('file').files[0]
