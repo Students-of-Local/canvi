@@ -58,6 +58,9 @@ header { justify-content:space-between }
 dialog { width:min(448px,100%); margin:auto var(--edge) auto auto; padding:0; max-width:calc(100% - var(--edge) * 2); max-height:calc(100dvh - var(--edge) * 2); color:inherit; overflow:hidden }
 dialog[open] { display:flex; flex-direction:column }
 dialog::backdrop { background:#0006 }
+@media (min-width:1180px) {
+  body:has(dialog[open] #json[hidden]) #desk:has(#bench:not([hidden])) { margin-right:calc(448px + var(--edge)) }
+}
 dialog:has(#json:not([hidden])) { width:min(700px,100%) }
 dialog header,dialog footer { padding:12px 16px; border-bottom:1px solid var(--line); flex:none }
 dialog header { padding-left:24px }
@@ -224,8 +227,10 @@ fieldset > * + * { margin-top:12px }
   <rect x="93" y="12" width="54" height="11" rx="4" fill="url(#neck)" stroke="#a6b6bf"/>
   <ellipse cx="120" cy="13" rx="26" ry="4" fill="#42484c" stroke="#e3edf3" stroke-width="1.5"/>
   <ellipse cx="120" cy="13" rx="20" ry="2" fill="#101318"/>
+  <text text-anchor="middle" font-size="13" x="120" y="272" fill="#cfe4ee">Target</text>
   <text id="strength" text-anchor="middle" font-size="16" x="120" y="295" font-weight="500" fill="#eef7fb"></text>
   <path d="M103 306H137" stroke="#dbeefa" stroke-opacity=".65"/>
+  <text id="nominal" text-anchor="middle" font-size="14" x="120" y="328" fill="#fff"></text>
 </svg>
 
         <div class="reading" id="volume"></div>
@@ -573,9 +578,14 @@ function showGuide() {
     const { item, part } = choices[select.selectedIndex]
     $('strength').textContent = item.target_mM + ' mM'
     $('strength').setAttribute('font-size', Math.min(16, 192 / $('strength').textContent.length))
+    const nominal = +part.achieved.toPrecision(7)
+    $('nominal').textContent = nominal === +item.target_mM.toPrecision(7) ? '' : 'Nominal ' + nominal + ' mM'
+    $('nominal').setAttribute('font-size', Math.min(14, 232 / Math.max(1, $('nominal').textContent.length)))
     $('volume').replaceChildren(item.final_mL + ' mL', el('small', 'Final volume'))
     $('dose').replaceChildren(fmt(part.amount).toLocaleString('en-US', { maximumSignificantDigits:12 }) + ' ' + part.units, el('small', item.name))
     $('dose').title = item.name
+    $('dose').setAttribute('aria-label', $('dose').firstChild.textContent + ' ' + item.name +
+      ', target ' + item.target_mM + ' mM, nominal ' + nominal + ' mM')
   }
   select.onchange()
 }
