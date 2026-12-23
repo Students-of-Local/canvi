@@ -19,15 +19,11 @@
   const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
   function stl(name, vertices, faces) {
     check(faces.length && faces.length <= maxFaces)
-    // Check each edge at its own scale. An unrelated or unused vertex
-    // must not let a small feature disappear in single-precision STL.
-    const exact = faces.some(face => face.some((index, i) => {
-      const a = vertices[index], b = vertices[face[(i + 1) % 3]]
-      check(a && b)
-      return a.some((x, d) => {
-        const delta = x - b[d]
-        return Math.abs(Math.fround(x) - Math.fround(b[d]) - delta) > Math.abs(delta) * 1e-7
-      })
+    // A part's offset matters even when all its edges survive rounding.
+    // Write binary STL only if every referenced coordinate round-trips.
+    const exact = faces.some(face => face.some(index => {
+      check(vertices[index])
+      return vertices[index].some(x => Math.fround(x) !== x)
     }))
     const lines = [], data = new DataView(new ArrayBuffer(84 + faces.length * 50))
     data.setUint32(80, faces.length, true)

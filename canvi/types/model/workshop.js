@@ -15,6 +15,7 @@ function validateWorkshop({ machine: m, parts = [], supplies = [], fits = [] }) 
     check(p && (p.material == null || typeof p.material === 'string') && (p.qty == null || Number.isSafeInteger(p.qty) && p.qty > 0))
     check((p.filament === undefined || positive(p.filament)) && (p.pcb === undefined || pcb(p.pcb)))
     if (p.pcb?.normal !== undefined) check(['X', 'Y', 'Z'].includes(p.pcb.normal))
+    if (p.pcb?.sourceNormal !== undefined) check(!p.pcb.normal && ['X', 'Y', 'Z'].includes(p.pcb.sourceNormal))
     if (p.stock !== undefined) check(p.stock && positive(p.stock.amount) && name(p.stock.unit) && p.stock.amount * (p.qty ?? 1) <= Number.MAX_SAFE_INTEGER)
   }
   const mm = n => Number.isFinite(n) && Math.abs(n) <= 1e6 && +n.toFixed(6) === n
@@ -29,11 +30,27 @@ function validateWorkshop({ machine: m, parts = [], supplies = [], fits = [] }) 
 // PCB normals are assembly axes. Undo placement in reverse order to
 // compare with the dimensions of the original mesh on the machine bed.
 function stockNormal(p) {
-  const normal = p.pcb?.normal
-  if (!normal || !p.placement) return normal
+  return p.pcb?.sourceNormal ?? rotateNormal(p.pcb?.normal, p.placement, true)
+}
+
+// Keep the manufacturing orientation even if the assembly is tilted.
+function placePart(p, pose) {
+  const source = stockNormal(p)
+  if ([...pose.moveMM, ...pose.rotateDeg].some(Boolean)) p.placement = pose
+  else delete p.placement
+  if (!p.pcb) return
+  delete p.pcb.normal
+  delete p.pcb.sourceNormal
+  const normal = rotateNormal(source, p.placement)
+  if (normal) p.pcb.normal = normal
+  else if (source) p.pcb.sourceNormal = source
+}
+
+function rotateNormal(normal, placement, inverse = false) {
+  if (!normal || !placement) return normal
   const v = [...'XYZ'].map(axis => +(axis === normal))
-  for (const axis of [2, 1, 0]) {
-    const angle = (p.placement.rotateDeg[axis] % 360) * Math.PI / 180
+  for (const axis of inverse ? [2, 1, 0] : [0, 1, 2]) {
+    const angle = (placement.rotateDeg[axis] % 360) * Math.PI / (inverse ? 180 : -180)
     const a = (axis + 1) % 3, b = (axis + 2) % 3, x = v[a], y = v[b]
     v[a] = x * Math.cos(angle) + y * Math.sin(angle)
     v[b] = y * Math.cos(angle) - x * Math.sin(angle)

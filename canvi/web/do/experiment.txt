@@ -662,7 +662,7 @@ $('csv').onclick = () => {
   })
   save('trajectories.csv', lines.join('\n'), 'text/csv')
 }
-async function run() {
+async function run({ importText } = {}) {
   invalidate()
   const id = revision, start = performance.now()
   let mark = start
@@ -672,7 +672,7 @@ async function run() {
   $('panel').close()
   message('Checking procedure…')
   try {
-    const next = await simulate($('source').value, async () => {
+    const next = await simulate(importText ?? $('source').value, async () => {
       if (performance.now() - mark < 8) return
       await new Promise(resolve => setTimeout(resolve, 0))
       if (id !== revision) throw Error('Stopped')
@@ -680,6 +680,10 @@ async function run() {
     })
     if (id !== revision) return
     const elapsed = performance.now() - start
+    if (importText !== undefined) {
+      $('source').value = importText
+      remember()
+    }
     beforeJSON = undefined
     result = next
     plan = next.plan
@@ -762,9 +766,7 @@ $('file').onchange = async () => {
     if (f.size > 65536) throw Error('Open a JSON procedure up to 64 KiB.')
     const text = await f.text()
     if (id !== revision) return
-    draft(text)
-    remember()
-    await run()
+    await run({ importText: text })
   } catch (e) { if (id === revision) message(e.message, true) }
 }
 $('preset').replaceChildren(...examples.map(p => new Option(p.title)), Object.assign(new Option('My plan'), { disabled: true }),

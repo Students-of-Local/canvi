@@ -1,5 +1,7 @@
 <title>Research notebook</title>
 <style>
+#replaceNotebook:not([open]) { display: none }
+#replaceNotebook::backdrop { background: #0009 }
 #sources { max-height: 45vh; overflow: auto }
 article { border-top: 1px solid var(--line); padding: 12px 0; overflow-wrap: anywhere }
 article > * { display: block; margin-top: 5px }
@@ -33,6 +35,11 @@ textarea { min-height: 74px; resize: vertical }
       <p class="muted">Lines connect pairs on a shared scale. The plot shows up to 100 pairs. Summary values include every pair. Differences alone cannot establish cause.</p>
     </section>
   </div>
+  <dialog id="replaceNotebook" class="panel" aria-labelledby="replaceTitle">
+    <h2 id="replaceTitle">Replace this notebook?</h2>
+    <p>Unsaved notes and sources will be lost.</p>
+    <div class="row"><button id="keep" autofocus>Cancel</button><button id="accept" class="primary">Replace notebook</button></div>
+  </dialog>
 </main>
 <script>
 {
@@ -99,7 +106,17 @@ textarea { min-height: 74px; resize: vertical }
       $('replace').onclick = references
       return
     }
-    if (!automatic && (edited || results.length) && !confirm('Replace the current notebook? Save a local copy first if needed.')) return
+    if (!automatic && (edited || results.length)) {
+      const dialog = $('replaceNotebook')
+      const replace = await new Promise(resolve => {
+        dialog.returnValue = ''
+        $('keep').onclick = () => dialog.close()
+        $('accept').onclick = () => dialog.close('replace')
+        dialog.onclose = () => resolve(dialog.returnValue === 'replace')
+        dialog.showModal()
+      })
+      if (!replace || token !== revision) return
+    }
     edited = !automatic
     for (const id of fields) $(id).value = data[id] || ''
     if (!$('question').value && typeof data.query === 'string') $('question').value = data.query.slice(0, 500)

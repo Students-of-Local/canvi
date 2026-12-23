@@ -87,7 +87,8 @@ Publish a folder containing that directory with `canvi publish FOLDER --id ID`.
   shear deformation, local geometry, joints, torsion and buckling. It cannot
   verify a structure. Check the assumptions and compare with measurements.
 
-Publish early so the user sees the shape take form. Report real milestones,
+Keep questions and reviews read-only. Wait for permission before publishing
+changes or sharing progress. For approved edits, report real milestones,
 changing the file name to focus Follow on the part being worked on. Progress
 is visible to everyone with access. Clear it when finished or interrupted.
 
@@ -159,7 +160,9 @@ design. These values come from the author. Canvi compares dimensions and
 material names. It does not parse board layouts, slice a model or plan
 fixture clearance. For a flat board add `"normal":"Z"` inside the part's
 `pcb` object, using the assembly axis perpendicular to the board (X, Y or Z).
-Without a normal the fit is unknown. Other parts try all six axis orders.
+When a hand edit tilts the board off-axis, the editor stores the original
+mesh axis as `sourceNormal` instead. Use only one of these fields. Without
+a normal the fit is unknown. Other parts try all six axis orders.
 The fit check rounds mesh extents to seven significant digits in mm.
 Allow additional clearance for manufacturing and model precision.
 Stock is per piece, including on supplies.

@@ -32,12 +32,18 @@ function derivative(f, x, step) {
   }
   return NaN
 }
-function calculate() {
-  const now = performance.now()
+function clearSamples() {
   $('csv').disabled = true
+  $('csv').onclick = null
   const c = $('plot').getContext('2d')
   c.clearRect(0, 0, 1000, 610)
   $('values').textContent = ''
+  $('status').textContent = 'Calculate again to refresh the graph and samples.'
+  return c
+}
+$('settings').oninput = clearSamples
+function calculate() {
+  const now = performance.now(), c = clearSamples()
   try {
     const f = compile($('formula').value), a = +$('lo').value, b = +$('hi').value, x = +$('probe').value
     const n = +$('mesh').value, h = (b - a) / n

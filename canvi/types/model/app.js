@@ -469,10 +469,7 @@
     if (hand) $('hand').inert = true
     queue(async () => {
       const data = structuredClone(model), uploads = new Map(), put = {}
-      if (pose) {
-        if ([...pose.moveMM, ...pose.rotateDeg].some(Boolean)) data.parts[selected].placement = pose
-        else delete data.parts[selected].placement
-      }
+      if (pose) placePart(data.parts[selected], pose)
       const unit = hand?.sketch ? 'mm' : $('inputUnit').value
       if (fresh && files.length) data.unit = /\.3mf$/i.test(files[0]?.name) ? 'mm' : unit
       check(files.length <= 48 && files.reduce((sum, f) => sum + f.size, 0) <= 24 * 2 ** 20, 'Choose up to 48 files totaling at most 24 MiB.')
@@ -498,7 +495,7 @@
       if (pose) {
         const placement = data.parts[selected].placement
         const meshes = [...parts, ...setting]
-        meshes[selected] = { ...current(), ...(placement ? hand.preview : current().source), placement }
+        meshes[selected] = { ...current(), ...(placement ? hand.preview : current().source), placement, pcb: data.parts[selected].pcb }
         next = { data, meshes }
       } else next = await read(data, uploads)
       for (const p of next.meshes) if (p.file && uploads.has('project/' + p.file)) {
