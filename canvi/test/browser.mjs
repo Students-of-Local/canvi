@@ -12,7 +12,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 export async function launch() {
   const dir = mkdtempSync(join(tmpdir(), 'canvi-chrome-'))
   const bin = process.env.CHROME || 'chromium'
-  const proc = spawn(bin, ['--headless=new', '--disable-gpu', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--window-size=1280,800', 'about:blank'], { stdio: 'ignore' })
+  // Startup tabs and component updates can hide the test page mid-recording.
+  // Keep real visibility events and the browser's normal media clock.
+  const proc = spawn(bin, [
+    '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--disable-extensions', '--disable-component-update', '--disable-background-networking', '--disable-sync',
+    '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--window-size=1280,800', 'about:blank',
+  ], { stdio: 'ignore' })
   const portFile = join(dir, 'DevToolsActivePort')
   for (let i = 0; !existsSync(portFile); i++) {
     if (i > 100) throw new Error('chromium did not start')
