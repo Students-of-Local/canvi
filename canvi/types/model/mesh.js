@@ -49,7 +49,10 @@ function mesh(bytes, scale, axis) {
   }
   if (!(last > first)) throw Error('Beam axis has no span.')
   for (let i = 0; i < along.length; i++) along[i] = (along[i] - first) / (last - first)
-  return { v, bytes, lo, hi, size, along, length: last - first, center: hi.map((x, d) => (x + lo[d]) / 2) }
+  const center = hi.map((x, d) => (x + lo[d]) / 2)
+  const mid = center.reduce((s, x, i) => s + x * unit[i], 0)
+  const ends = [first, last].map(at => center.map((x, i) => x + (at - mid) * unit[i]))
+  return { v, bytes, lo, hi, size, along, length: last - first, center, ends }
 }
 
 // Part size and beam coordinates belong to the source. Only the display
@@ -65,20 +68,24 @@ function placed(source, placement, v) {
   const [cx, cy, cz] = angles.map(Math.cos), [sx, sy, sz] = angles.map(Math.sin)
   const center = source.center.map((x, i) => x + moveMM[i])
   const lo = [Infinity, Infinity, Infinity], hi = lo.map(x => -x)
+  function transform(out, src, i) {
+    const x = src[i] - source.center[0], y = src[i+1] - source.center[1], z = src[i+2] - source.center[2]
+    const y1 = y * cx - z * sx, z1 = y * sx + z * cx, x2 = x * cy + z1 * sy
+    out[i] = center[0] + x2 * cz - y1 * sz
+    out[i+1] = center[1] + x2 * sz + y1 * cz
+    out[i+2] = center[2] - x * sy + z1 * cy
+    return out
+  }
   v ??= new Float64Array(source.v.length)
   for (let i = 0; i < v.length; i += 3) {
-    const x = source.v[i] - source.center[0], y = source.v[i+1] - source.center[1], z = source.v[i+2] - source.center[2]
-    const y1 = y * cx - z * sx, z1 = y * sx + z * cx, x2 = x * cy + z1 * sy
-    v[i] = center[0] + x2 * cz - y1 * sz
-    v[i+1] = center[1] + x2 * sz + y1 * cz
-    v[i+2] = center[2] - x * sy + z1 * cy
+    transform(v, source.v, i)
     for (let d = 0; d < 3; d++) {
       lo[d] = Math.min(lo[d], v[i+d])
       hi[d] = Math.max(hi[d], v[i+d])
     }
   }
   if ([...lo, ...hi].some(x => !(Math.abs(x) <= 1e9))) throw Error('Keep the entire part within ±1,000,000,000 mm.')
-  return { ...source, center, lo, hi, v }
+  return { ...source, center, lo, hi, v, ends: source.ends?.map(pt => transform([], pt, 0)) }
 }
 
 function bounds(parts) {
@@ -174,7 +181,7 @@ function render(canvas, parts, camera, scene) {
         let r = color[0], green = color[1], blue = color[2]
         if (part.beam) {
           const j = i / 3, pos = (1 - u - t) * along[j] + u * along[j + 1] + t * along[j + 2]
-          const stress = 1 - Math.abs(2 * pos - 1)
+          const stress = part.beam.field[Math.max(0, Math.min(200, Math.round(pos * 200)))]
           r = 45 + 210 * stress; green = 110 + 100 * Math.sin(stress * Math.PI) - 55 * stress; blue = 248 - 206 * stress
         }
         const haze = scene.try ? Math.min(1, Math.max(0, -z / radius - .28) * .82) : 0
@@ -187,6 +194,7 @@ function render(canvas, parts, camera, scene) {
     }
   }
   g.putImageData(image, 0, 0)
+  parts[0]?.beam?.annotate(g, project, ratio, scale)
   // Invert the same orthographic transform for drawing. A ruler endpoint
   // on a visible face uses its depth. Empty space falls on the floor.
   scene.hand?.project(project, ratio, scale, (x, y, surface) => {

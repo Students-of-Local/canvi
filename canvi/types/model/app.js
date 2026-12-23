@@ -26,14 +26,7 @@
     parent.postMessage({ canvi: 'model-chat', machine }, '*')
   }
 
-  // All calculations use mm. The original file, including its units, stays intact.
-  function stress(p) {
-    const force = $('force').valueAsNumber, modulus = $('modulus').valueAsNumber
-    const max = force * p.length / (4 * modulus)
-    const valid = force > 0 && modulus > 0 && Number.isFinite(max) && max > 0
-    $('result').textContent = 'Span ' + +p.length.toPrecision(6) + ' mm along ' + (p.axis ? '[' + p.axis.join(', ') + ']' : 'XYZ'[p.size.indexOf(Math.max(...p.size))]) + ' · ' + (valid ? '0 (blue) to ' + +max.toPrecision(5) + ' MPa (red)' : 'Enter a positive force and section modulus.')
-    return valid
-  }
+  const stress = loadPanel($, draw, download)
   function draw() {
     const build = mode === 'build', edit = mode === 'edit', test = mode === 'stress', trying = mode === 'try'
     const visible = [], progress = +$('progress').value / 100
@@ -48,7 +41,7 @@
       if (moving) color = [67, 154, 248]
       else if (edit && !hand && p === focus) color = [250, 127, 71]
       else if (edit && !panel.hidden && i === selected) color = [108, 179, 247]
-      visible.push({ v: moving ? hand.preview.v : p.v, moving, along: p.along, index: i, lift, cut, color, beam: test && stress(p) })
+      visible.push({ v: moving ? hand.preview.v : p.v, moving, along: p.along, index: i, lift, cut, color, beam: test ? stress(p) : null })
     })
     if (hand?.sketch && hand.preview) visible.push({ v: hand.preview.v, moving: true, lift: 0, cut: Infinity, color: [67, 154, 248] })
     if (trying) for (const p of setting) visible.push({ v: p.person ? person(p, +$('time').value / 1000, model.unit === 'm' ? 1000 : 1) : p.v, index: -1, lift: 0, cut: Infinity, color: p.rgb, offset: p.path && offset(p) })
@@ -57,7 +50,6 @@
     } catch (e) { pick = null; status(e.message) }
   }
   function select(i) {
-    if (selected !== i) $('modulus').value = ''
     selected = i
     const p = current()
     if (!p) return draw()
@@ -136,7 +128,8 @@
     }
     for (const f of document.querySelectorAll('section > footer')) f.hidden = f.id !== mode
     panel.hidden = mode === 'try' || mode === 'edit'
-    $('constraints').hidden = !can
+    panel.scrollTop = 0
+    $('constraints').hidden = !can || mode === 'stress'
     $('workshop').hidden = mode !== 'build' || !hasReport
     $('build').hidden = mode !== 'build' || !steps.length
     $('properties').hidden = !parts.length
@@ -145,7 +138,8 @@
     $('parts').disabled = !parts.length && mode !== 'build'
     $('list').hidden = $('bill').hidden = mode !== 'build'
     $('load').hidden = mode !== 'stress'
-    $('heading').textContent = mode === 'build' ? 'Steps and supplies' : 'Parts'
+    $('parts').textContent = mode === 'stress' ? 'Results' : 'Parts'
+    $('heading').textContent = mode === 'build' ? 'Steps and supplies' : $('parts').textContent
     $('solo').hidden = $('hide').hidden = mode !== 'edit'
     $('save').hidden = $('material').readOnly = $('step').readOnly = !can || mode !== 'edit'
     active = null
@@ -204,7 +198,7 @@
   }
   $('lamp').onclick = () => { $('lamp').ariaPressed = lit = !lit; $('lamp').textContent = lit ? 'Switch off' : 'Light it'; draw() }
   $('power').oninput = () => { $('level').value = $('power').value + '%'; draw() }
-  for (const id of ['modulus', 'force', 'section', 'colors', 'grid']) $(id).oninput = draw
+  for (const id of ['section', 'colors', 'grid']) $(id).oninput = draw
   $('units').onchange = () => select(selected)
 
   // Only display controls for things the model can do. Motion is a path of
@@ -423,6 +417,7 @@
         stepBytes = await asset(p.cad)
       }
       check(p.placement === undefined || parts.includes(p), 'Use placement on assembly parts only.')
+      check(p.study === undefined || parts.includes(p) && beamStudy(shape.length, p.study), 'Invalid beam study. Check loads, units and section properties.')
       meshes.push({ ...p, ...placed(shape, p.placement), source: shape, stepBytes, attachments, rgb: color.slice(1).match(/../g).map(x => parseInt(x, 16)) })
     }
     return { data: { ...data, parts, setting, supplies, views, unit }, meshes }
@@ -433,7 +428,6 @@
     $('revision').hidden = true
     parts = meshes.slice(0, data.parts.length); setting = meshes.slice(parts.length)
     selected = Math.max(0, parts.findIndex(p => p.file === previous))
-    $('modulus').value = ''
     $('empty').hidden = !!parts.length
     if (!can) $('empty').textContent = 'Waiting for the first part'
     $('ask').hidden = $('change').hidden = $('add').hidden = $('sketch').hidden = $('inputUnit').hidden = !can

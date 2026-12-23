@@ -32,6 +32,29 @@ aside { width: 272px; margin: 8px; align-self: start; max-height: calc(100% - 16
 #workshop p, #list p { white-space: pre-line }
 #result, #value { display: block; padding: 10px; background: #141414; border-radius: 8px; font-variant-numeric: tabular-nums }
 #value:empty { display: none }
+aside:has(#load:not([hidden])) { width: min(340px, 46%) }
+aside:has(#load:not([hidden])) :is(#package, #bundle, #properties > .row, #properties > label) { display: none }
+#load { font-variant-numeric: tabular-nums }
+#load .row > * { flex: 1; min-width: 0; margin: 0 }
+#load > *, #load .row, #forces > div { margin: 8px 0 }
+#load label { font-size: 12px; color: #ccc }
+#load input:not([type=checkbox]) { width: 100%; color: white }
+#load :is(input, select) { padding: 6px; font-size: 13px; height: auto }
+#load input:invalid { border-color: #ff8064 }
+#load .remove { flex: 0 0 30px; padding: 0 }
+#forces > div { padding: 1px 8px; background: #161616; border-radius: 9px; border-left: 2px solid #da77be }
+#metrics:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px; background: #141414; border-radius: 10px }
+#metrics b, #metrics span { display: block }
+#metrics b { font-size: 17px; font-weight: 550 }
+#metrics span, #result, #load p, #metrics small { font-size: 12px; color: #bbb }
+#metrics .over { color: #ff937a }
+#load .scale { height: 5px; border-radius: 9px; background: linear-gradient(90deg, #2d6ef8, #96b593, #ff372a) }
+#profile { height: 84px; cursor: auto }
+#load summary { color: #91c5ff }
+#load #result { padding: 0; background: none }
+#stress input { accent-color: #d552b3; width: clamp(60px, 14vw, 160px) }
+#stress label { display: flex; align-items: center; gap: 6px; margin: 0 }
+#stress output { min-width: 4ch; font-variant-numeric: tabular-nums }
 #lighting { align-items: center; gap: 6px }
 #try:has(> [hidden] + [hidden]) { display: none }
 aside > * + *, label { display: block; margin-top: 10px }
@@ -82,7 +105,7 @@ input[type=range] { width: 120px }
 [hidden], .preview header, .preview aside, .preview section > :not(canvas) { display: none }
 @media (max-width: 700px) {
   main { flex-direction: column }
-  aside { width: calc(100% - 16px); max-height: 36%; margin-top: 0 }
+  aside, aside:has(#load:not([hidden])) { width: calc(100% - 16px); max-height: 36%; margin-top: 0 }
   header { gap: 1px; padding: 6px 2px } header button { padding: 0 5px; font-size: 13px }
 }
 </style>
@@ -103,6 +126,10 @@ input[type=range] { width: 120px }
     <footer id="try" hidden>
       <div id="lighting" class="row" hidden><button id="lamp" aria-pressed="false">Light it</button> Brightness <input id="power" aria-label="Brightness" type="range" value="65"><output id="level">65%</output></div>
       <div id="motion" class="row" hidden><button id="animate">Play</button><input id="time" type="range" aria-label="Motion" max="1000" value="0"><button id="restart">Restart</button></div>
+    </footer>
+    <footer id="stress" hidden>
+      <button id="loadInputs">Forces</button><button id="sectionInputs">Section</button>
+      <label>Load <input id="factor" type="range" min="1" max="300" value="100"><output id="percent"></output></label>
     </footer>
     <footer id="build" hidden>
       <span id="caption"></span><button id="prev" aria-label="Previous step">‹</button><button id="play">Play</button>
@@ -155,11 +182,34 @@ input[type=range] { width: 120px }
     <div class="row"><button id="solo">Isolate</button><button id="hide">Hide</button><button id="stl">Save STL</button></div>
     <div id="estimate" hidden><div id="fields"></div><output id="value"></output><canvas id="chart" width="440" height="200" hidden aria-label="Steady amplitude versus drive frequency"></canvas><button id="csv" hidden>Export samples</button><p class="dim" id="assumptions"></p></div>
     <div id="load" hidden>
-      <b>Center load · simple supports</b>
-      <label>Force (N)<input id="force" type="number" min="0" value="100"></label>
-      <label>Section modulus (mm³)<input id="modulus" type="number" min="0" placeholder="Enter a known value"></label>
+      <div id="metrics" role="status"></div>
+      <div class="scale"></div>
       <p id="result" role="status"></p>
-      <p class="dim">Uniform straight beam, supported at both ends. The colors show peak bending stress along the span. Ignores connections, self-weight and other loads. This cannot establish safety.</p>
+      <div class="row"><button id="peak" aria-pressed="false">Locate peak</button><button id="samples">Export CSV</button></div>
+      <canvas id="profile" width="600" height="168" aria-label="Bending profile along the span" hidden></canvas>
+      <label id="magnify" hidden><input id="amplify" type="checkbox" checked> Exaggerate bending <span id="gain"></span></label>
+      <details><summary>Explain this result</summary><p id="math"></p></details>
+      <p>One straight uniform beam. Static, small deflections only. Add self-weight as a load. Excludes joints, buckling and torsion. Cannot establish safety.</p>
+      <select id="support" aria-label="Beam supports"><option value="simple">Resting at both ends</option><option value="clamp">Clamped at A, free at B</option></select>
+      <div id="forces"></div>
+      <div class="row"><button id="addForce">+ Add force</button><button id="restoreStudy">Reset study</button></div>
+      <div class="row">
+        <label>Section Z (mm³)<input id="modulus" type="number" min="0" step="any"></label>
+        <label>Strength (MPa)<input id="strength" type="number" min="0" step="any"></label>
+      </div><div class="row">
+        <label>Young’s E (GPa)<input id="youngGPa" type="number" min="0" step="any"></label>
+        <label>Second moment I (mm⁴)<input id="inertia" type="number" min="0" step="any"></label>
+      </div><div class="row">
+        <label>Required factor<input id="required" type="number" min="0" step="any"></label>
+        <label>Deflection limit (mm)<input id="limit" type="number" min="0" step="any"></label>
+      </div>
+      <p>Use known section properties for the bending direction. Changes here are temporary.</p>
+      <template id="forceRow"><div>
+        <div class="row"><input aria-label="Load name" maxlength="40" required><button class="remove" aria-label="Remove load">×</button></div>
+        <div class="row"><select aria-label="Load type"><option value="point">Point</option><option value="uniform">Spread</option></select>
+          <label>Total N<input type="number" min="0" step="any" required></label>
+          <label>At % from A<input type="number" min="0" max="100" step="any" required></label></div>
+      </div></template>
     </div>
     <label>Material<input id="material" maxlength="80"></label>
     <label>Build step<input id="step" maxlength="160"></label>
@@ -178,6 +228,8 @@ input[type=range] { width: 120px }
 <script src="mesh.js"></script>
 <script src="formats.js"></script>
 <script src="physics.js"></script>
+<script src="beam.js"></script>
+<script src="study.js"></script>
 <script src="workshop.js"></script>
 <script src="guide.js"></script>
 <script src="person.js"></script>

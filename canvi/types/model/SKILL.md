@@ -55,11 +55,37 @@ Publish a folder containing that directory with `canvi publish FOLDER --id ID`.
   `"parts":[]` and fill in the preparation and finish steps. A part can
   include `"cad":"deck.step"` for an original STEP download alongside its
   make steps. Place the file in `project/`. It counts toward the 24 MiB total.
-- Stress test shows the bending stress envelope of a straight uniform beam
-  simply supported at both ends under a point load at midspan. The span is
-  the longest coordinate extent unless you give the beam direction as a vector
-  in `axis`, e.g. `[1,1,0]` for a diagonal. Check the span. Enter a known
-  elastic section modulus for the bending direction. This cannot verify a structure.
+- Stress test isolates one straight, uniform beam. Check its span along the
+  longest coordinate or supply a part `axis` such as `[1,1,0]` for a diagonal.
+  End A is the minimum projection. Placement and camera changes leave the
+  span and local bending plane unchanged. The arrows identify load stations.
+  The separate deflection plot leaves the actual mesh intact.
+
+  A part may include this illustrative `study`. Use sourced properties for
+  the bending direction and document them in the part note. A trial in the
+  viewer is temporary. Publish a revised study to retain it in history.
+
+  ```json
+  {"support":"simple","loads":[{"name":"Cart","force":120,"at":0.35},
+    {"name":"Self-weight","force":40,"at":"uniform"}],
+    "modulus":5000,"youngGPa":70,"inertia":150000,
+    "strength":130,"required":2,"limit":3}
+  ```
+
+  Use 1 to 12 positive, parallel transverse loads in N with names up to 40
+  characters. Give a fraction from A (0 to 1) or `"uniform"` for total N
+  spread over the full span. The default is a 100 N midpoint example.
+  Use `"simple"` for pin and roller or `"clamp"` for fixed A and free B.
+  Supply Z (`modulus`, mm³) for bending stress, E (`youngGPa`, GPa) and
+  I (`inertia`, mm⁴) for displacement. Optional targets use `strength` in
+  MPa, a `required` strength/stress factor and `limit` in mm.
+
+  Run `require('./beam.js')(spanMM, study, scale)` in Node for the same
+  samples and peaks. Scale defaults to 1. Invalid inputs return undefined.
+  The load multiplier uses the first target reached among complete inputs.
+  This linear static Euler-Bernoulli estimate omits weight unless supplied,
+  shear deformation, local geometry, joints, torsion and buckling. It cannot
+  verify a structure. Check the assumptions and compare with measurements.
 
 Publish early so the user sees the shape take form. Report real milestones,
 changing the file name to focus Follow on the part being worked on. Progress
