@@ -112,7 +112,10 @@ textarea { min-height: 74px; resize: vertical }
         dialog.returnValue = ''
         $('keep').onclick = () => dialog.close()
         $('accept').onclick = () => dialog.close('replace')
-        dialog.onclose = () => resolve(dialog.returnValue === 'replace')
+        // A previous close event can arrive after the next import has opened the dialog.
+        dialog.onclose = () => {
+          if (!dialog.open) resolve(dialog.returnValue === 'replace')
+        }
         dialog.showModal()
       })
       if (!replace || token !== revision) return

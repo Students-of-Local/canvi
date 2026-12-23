@@ -586,10 +586,11 @@ await test('the skills ship inside the binary, and install.sh sets a machine up 
     return r.stdout
   }
   assert.equal(spawnSync('bash', [join(root, '..', 'install.sh')], { env: { PATH: process.env.PATH, HOME: home } }).status, 2) // nothing to go on yet
-  // A failed private download cannot leave a partly written binary for the next run.
-  writeFileSync(join(stubs, 'gh'), `#!/bin/bash
-test "$1 $2 $3 $4" = 'release download --repo Students-of-Local/canvi' || exit 9
-echo partial > "$8/$6"
+  // A failed public download cannot leave a partly written binary for the next run.
+  writeFileSync(join(stubs, 'curl'), `#!/bin/bash
+test "$1 $2 $3 $4 $5 $6 $7" = '-q -fsSL --proto =https --proto-redir =https -o' || exit 9
+case "$9" in https://github.com/Students-of-Local/canvi/releases/latest/download/canvi-*) ;; *) exit 9 ;; esac
+echo partial > "$8"
 exit 8
 `, { mode: 0o755 })
   const failed = spawnSync('bash', [join(root, '..', 'install.sh'), url], { env: { PATH: `${stubs}:${process.env.PATH}`, HOME: home } })
@@ -2940,6 +2941,8 @@ await test('Do: research sources stay inert, paired results and agent updates', 
   assert.equal(await big.frame(`$('notes').value`), 'Unsaved')
   await big.frame(`openEvidence(saved)`)
   await big.waitForFrame(`$('replaceNotebook').open`)
+  // A delayed close from Cancel must not answer the new confirmation.
+  await big.frame(`$('replaceNotebook').dispatchEvent(new Event('close'))`)
   await big.frame(`$('accept').click()`)
   await big.waitForFrame(`$('notes').value.length === 10000 && document.querySelector('article p')?.textContent.length === 1048450`)
   await big.close()

@@ -31,10 +31,11 @@ if [ ! -f "$bin.new" ]; then
     'Linux x86_64') t=linux-amd64 ;; 'Linux aarch64') t=linux-arm64 ;; 'Darwin arm64') t=darwin-arm64 ;;
     *) echo "no build for $(uname -sm); build one with: cd canvi && cargo build --release --locked && cp target/release/canvi ~/.local/bin/canvi.new" >&2; exit 1 ;;
   esac
-  # A failed private download must never become the next staged binary.
+  # A partial download must never become the next staged binary.
   scratch=$(mktemp -d "$HOME/.local/bin/canvi-download.XXXXXXXX")
   trap 'rm -rf "$scratch"' EXIT
-  gh release download --repo "$REPO" --pattern "canvi-$t" --dir "$scratch"
+  curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$scratch/canvi-$t" \
+    "https://github.com/$REPO/releases/latest/download/canvi-$t"
   test -s "$scratch/canvi-$t"
   mv "$scratch/canvi-$t" "$bin.new"
 fi

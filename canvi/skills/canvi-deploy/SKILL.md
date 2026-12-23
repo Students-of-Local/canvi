@@ -22,8 +22,8 @@ Check these before you install, and tell the person plainly if one is not:
 - The host is Linux with systemd and stays on. Any other machine
   may be Linux (x86-64 or arm64) or an Apple-silicon Mac.
 
-Use a checkout of `Students-of-Local/canvi`. Downloading a release requires
-an already authenticated GitHub CLI with read access to this private repository.
+Use a checkout of `Students-of-Local/canvi`. The installer downloads the
+latest public release over HTTPS with curl. No GitHub sign-in is needed.
 For source builds, stage the compiled program as `~/.local/bin/canvi.new`
 as described in the repository README. Run the commands from the checkout.
 

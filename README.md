@@ -73,11 +73,10 @@ its data in one folder and uses your Tailscale identity for login.
 
 ## Set it up
 
-Use a checkout of the private repository. The GitHub CLI must already have
-read access to download release binaries. To build from source, use Rust
-1.93 or newer and stage the binary before running the installer.
+The installer downloads the latest public release with curl. To build from
+source, use Rust 1.93 or newer and stage the binary before running the installer.
 
-    gh repo clone Students-of-Local/canvi
+    git clone https://github.com/Students-of-Local/canvi.git
     cd canvi
     cargo build --locked --release --manifest-path canvi/Cargo.toml
     install -d ~/.local/bin
