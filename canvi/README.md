@@ -34,12 +34,12 @@ keeps other files and existing capabilities. The shell only shows the source
 as text. The page runs inside the existing sandbox. New starters request no
 capabilities. Anyone with edit access can publish scripts for other viewers.
 
-**Do > Experiment lab** opens a measured procedure. Choose **Blank procedure**
-for a new guide, edit an example or use **Design a procedure** to replace
-the plan with JSON. **Run**
-recomputes the guide and any model. **Save plan** downloads the inputs. **Open
-plan** recomputes everything locally. Save before switching pages. The materials
-list and trajectory CSV are separate downloads. If an agent publishes
+**Do > Experiment lab** puts the current measurement or graph in the center.
+Choose an example or **Blank procedure** from the top left. Use **Edit plan**
+to change inputs, then **Run** to recalculate. **Steps** opens the guide.
+**Details** shows the calculation, assumptions and checks. The **…** menu
+opens or saves a plan, edits JSON and downloads the materials list or CSV.
+Save your plan before leaving the page. If an agent publishes
 `procedure.json` beside the page, **Open published plan** loads that version.
 Return to **My plan** to recover the local draft before editing the new plan.
 

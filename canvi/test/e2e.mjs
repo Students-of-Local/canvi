@@ -1658,6 +1658,46 @@ await test('Do: measured procedures, stock dilution, rounding and physical copie
   await p.close()
 })
 
+await test('Do: focus on a measurement, edit, inspect the calculation and return to the experiment', async () => {
+  const p = await startDo('experiment')
+  await p.waitForFrame(`!!document.querySelector('#dose')?.textContent`)
+  for (const width of [1280, 390]) {
+    await p.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 })
+    await p.waitForFrame(width === 390 ? 'innerWidth === 390' : 'innerWidth > 900')
+    await p.frame(`$('preset').selectedIndex = 0; choose()`)
+    await p.waitForFrame(`!!result && !$('bench').hidden && !$('panel').open`)
+    assert.ok(await p.frame(`['inputs', 'guide', 'analysis', 'files', 'source'].every(k => !$(k).getClientRects().length)`), 'Closed panels should not take up space')
+    assert.ok(await p.frame(`['volume','dose','flask','dock'].every(k => {
+      const r = $(k).getBoundingClientRect()
+      return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight
+    })`), 'Result and controls should fit the viewport')
+    await p.frame(`(() => {
+      $('edit').click()
+      const box = document.querySelector('[data-key=target_mM]')
+      box.value = 50; box.dispatchEvent(new Event('input'))
+      $('close').click()
+    })()`)
+    assert.ok(await p.frame(`$('bench').hidden && $('list').disabled && !$('panel').open`), 'Draft should hide the old result')
+    await p.frame(`$('edit').click(); $('run').click()`)
+    await p.waitForFrame(`$('strength').textContent === '50 mM' && !$('panel').open`)
+    assert.match(await p.frame(`$('dose').textContent`), /730\.5 mg/)
+    await p.frame(`$('details').click(); $('explanation').querySelector('summary').click()`)
+    assert.match(await p.frame(`$('explanation').innerText`), /730\.5375 mg/)
+    await p.frame(`$('close').click(); $('steps').click()`)
+    assert.ok(await p.frame(`$('guide').innerText.includes('730.5 mg') && !$('inputs').getClientRects().length`), 'Steps should show only the current measurement')
+    await p.key('Escape')
+    await p.waitForFrame(`!$('panel').open`)
+    await p.frame(`$('more').click(); $('code').click()`)
+    assert.ok(await p.frame(`$('panel').open && $('files').hidden && !$('json').hidden`), 'JSON editor should close the menu')
+    await p.frame(`$('close').click(); $('preset').selectedIndex = 4; choose()`)
+    await p.waitForFrame(`!$('flag').hidden && !!result?.trials.length`)
+    await p.frame(`$('flag').click()`)
+    assert.ok(await p.frame(`$('trials').innerText.includes('Within tank capacity') && $('bench').hidden`), 'Flagged result should open diagnostic details')
+    await p.frame(`$('close').click()`)
+  }
+  await p.close()
+})
+
 await test('Do: create a blank procedure and retain local measurements across agent publications', async () => {
   const p = await startDo('experiment')
   await p.waitForFrame(`typeof result !== 'undefined' && !!result`)

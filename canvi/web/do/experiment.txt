@@ -1,78 +1,271 @@
 <title>Experiment lab</title>
 <style>
-#toolbar { margin-bottom: 14px }
-#preset, #field { width: auto }
-#run { margin-left: auto }
-#state { margin: 10px 0; font-size: 13px; overflow-wrap: anywhere }
-#state.bad, .bad { color: #ffaf89 }
-#inputs { align-content: start }
-#inputs details, #guide article { border-top: 1px solid var(--line); padding-top: 10px }
-#inputs details[open] > * + *, #guide article > * + * { margin-top: 10px }
-summary { cursor: pointer }
-#inputs input, #inputs textarea { padding: 6px 8px }
-#inputs textarea { min-height: 75px }
-#inputs .row label { flex-basis: 88px }
-#inputs .row { align-items: end }
-#inputs button { padding: 5px 9px }
-#inputs summary, h2, #guide, #outcome { overflow-wrap: anywhere }
-#guide, #trials { display: grid; gap: 12px }
-#guide h2 { font-size: 18px }
-#guide article h2 { font-size: 15px }
-#guide .material { padding: 13px; border-radius: 8px; background: #101314; border-left: 3px solid var(--accent) }
-#guide .material strong { font-size: 20px; color: var(--accent); display: block }
-#guide .material p, #guide article > p { white-space: pre-wrap; margin-top: 6px; font-size: 13px }
-#guide .material small { display: block; margin-top: 8px }
-#plot { height: clamp(230px, 32vw, 360px) }
-#results > * + * { margin-top: 12px }
-#outcome { align-content: start }
-#outcome:has(#results[hidden] + #guide:empty)::before { content: 'Run the plan to see quantities and results.'; color: var(--muted) }
-#inputs input[type=checkbox] { width: auto; justify-self: start }
-#inputs[inert] { opacity: .5 }
-#inputs label { overflow-wrap: anywhere }
-#inputs details[open] { display: grid; min-width: 0 }
-#inputs summary { color: var(--accent) }
-#inputs .row { min-width: 0 }
-fieldset { margin: 0; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px }
-fieldset > * + * { margin-top: 8px }
-#trials > div { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; border-left: 3px solid; padding-left: 10px }
-#trials small { grid-column: 1 / -1 }
-#json { margin-top: 16px }
-#source { height: 310px; margin: 10px 0; font: 13px/1.5 ui-monospace, monospace; resize: vertical }
-#json p { margin-top: 8px }
-@media(max-width:720px) { #run { margin-left: 0 } #preset { width: 100% } }
+:root { --bg:#0c0c0d; --panel:#222223; --line:#ffffff1c; --muted:#b1b1b5; --accent:#ff9268; --edge:clamp(12px,2vw,24px); color-scheme:dark }
+body { font:16px/1.5 system-ui,sans-serif; font-variant-numeric:tabular-nums }
+main { max-width:none; min-height:100svh; display:flex; flex-direction:column; padding:var(--edge); padding-bottom:max(var(--edge),env(safe-area-inset-bottom)) }
+button, select { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; background:transparent; padding:8px 16px; border:0; border-radius:8px }
+button:focus-visible,select:focus-visible,summary:focus-visible { outline:2px solid #88bfff; outline-offset:1px }
+button[aria-label] { width:44px; padding:0; flex-shrink:0 }
+button svg,header svg { width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex:none }
+header { flex-wrap:nowrap; margin:0; gap:8px }
+#picker { display:flex; align-items:center; min-width:0; gap:8px; position:relative }
+#picker > svg:first-child { color:var(--accent); width:23px; height:23px }
+#picker > svg:last-child { position:absolute; right:4px; width:16px; pointer-events:none; color:var(--muted) }
+#preset { font-size:17px; font-weight:500; width:auto; max-width:calc(100% - 29px); text-overflow:ellipsis; padding:0 24px 0 4px; appearance:none; field-sizing:content }
+option { background:var(--panel) }
+header { justify-content:space-between }
+#actions { display:flex; position:relative }
+#files, .dock, dialog { background:var(--panel); border:1px solid var(--line); box-shadow:0 8px 26px #0003; border-radius:16px }
+#files { position:absolute; z-index:2; top:calc(100% + 6px); right:0; padding:8px; min-width:206px }
+#files button { display:flex; width:100%; justify-content:start }
+#files hr { border:none; border-top:1px solid var(--line); margin:4px }
+#desk { position:relative; flex:1; display:grid; align-items:center; justify-items:center; min-width:0; padding-block:24px; isolation:isolate }
+#bench { width:100%; display:grid; place-items:center; container-type:inline-size }
+#bench::before { content:""; position:absolute; inset:0; z-index:-1; background:radial-gradient(ellipse 55% 30% at 50% 76%,#719ac41a,transparent 88%); pointer-events:none }
+#floor { position:absolute; inset:45% 0 0; z-index:-1; overflow:hidden; mask-image:radial-gradient(ellipse closest-side,#000 0%,transparent 99%) }
+#floor::before { content:""; position:absolute; inset:-99% -80% -68%; transform:perspective(420px) rotateX(64deg) rotateZ(-19deg); background:linear-gradient(90deg,#98a3b32e 1px,transparent 1px),linear-gradient(#98a3b32e 1px,transparent 1px); background-size:54px 54px }
+#vessel { position:relative; width:min(35cqw,36svh,390px); margin:12px auto }
+#flask { width:100%; display:block }
+.reading { position:absolute; width:min(28cqw,300px); font-size:clamp(19px,2.35cqw,28px); font-weight:500; line-height:1.2; letter-spacing:-.025em; overflow-wrap:anywhere }
+.reading small { display:block; margin-top:8px; font-size:15px; font-weight:400; letter-spacing:0; line-height:1.4 }
+#volume { right:90%; top:27.5%; text-align:right; transform:translateY(-50%) }
+#dose { left:119%; top:67%; transform:translateY(-50%) }
+.reading::after,.reading::before { position:absolute; content:""; top:50% }
+.reading::after { height:1px; background:#ffffff65; width:min(8.5cqw,8.4svh,90px) }
+.reading::before { height:6px; width:6px; border-radius:50%; background:#ddd; margin-top:-2.5px }
+#volume::after { left:calc(100% + 14px) }
+#volume::before { left:calc(100% + 11px + min(8.5cqw,8.4svh,90px)) }
+#dose::after { right:calc(100% + 14px) }
+#dose::before { right:calc(100% + 11px + min(8.5cqw,8.4svh,90px)) }
+#substance { width:auto; max-width:100%; background:var(--panel) }
+.dock { display:flex; align-items:center; justify-content:center; padding:4px; margin:0 auto; gap:4px }
+.dock button + button { position:relative }
+.dock button + button::before { content:""; position:absolute; left:-2px; height:20px; width:1px; background:var(--line) }
+#results { width:min(100%,1040px); min-width:0; display:grid; gap:12px }
+#plot { background:transparent; height:clamp(200px,47svh,550px) }
+#field { width:auto; max-width:55%; color:#ddd }
+#legend { display:flex; gap:12px 24px; justify-content:center; flex-wrap:wrap; font-size:15px }
+#legend span { display:flex; gap:8px; align-items:center; overflow-wrap:anywhere }
+#legend span::before { content:""; background:var(--series); height:3px; width:20px; flex:none }
+#legend .dashed::before { background:repeating-linear-gradient(90deg,var(--series) 0 6px,transparent 6px 10px) }
+#flag, .bad, #state.bad { color:#ffb089 }
+#incoming,#state { margin:8px auto; max-width:62ch; text-align:center; overflow-wrap:anywhere; justify-content:center }
+#incoming button, #flag { background:var(--panel) }
+#state.muted { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); margin:0 }
+#pending { text-align:center; color:var(--muted) }
+#pending button { margin:12px auto 0; display:flex }
+.primary { color:#151516; background:#f4f4f4; font-weight:550 }
+dialog { width:min(448px,100%); margin:auto var(--edge) auto auto; padding:0; max-width:calc(100% - var(--edge) * 2); max-height:calc(100dvh - var(--edge) * 2); color:inherit; overflow:hidden }
+dialog[open] { display:flex; flex-direction:column }
+dialog::backdrop { background:#0006 }
+dialog:has(#json:not([hidden])) { width:min(700px,100%) }
+dialog header,dialog footer { padding:12px 16px; border-bottom:1px solid var(--line); flex:none }
+dialog header { padding-left:24px }
+dialog header h2 { margin:0 }
+#content > section { gap:24px }
+#content h2 { font-size:17px; font-weight:550; line-height:1.4 }
+#content #guide > h2 { display:none }
+#guide article:first-of-type, #inputs > details:first-child { border:0; padding-top:0 }
+#guide article > p { margin-bottom:20px }
+#guide article > div:has(+ small) { flex-wrap:wrap; gap:4px 16px }
+#guide article > div:has(+ small) small { text-align:left }
+#analysis, #diagnostics, #explanation article { display:grid; gap:20px; min-width:0 }
+#analysis .value { font-size:28px; font-weight:500; letter-spacing:-.03em }
+#analysis .stat { display:flex; flex-wrap:wrap; gap:4px 16px; justify-content:space-between; align-items:baseline }
+#analysis dl { margin:0; display:grid; gap:16px }
+dt { color:var(--muted); font-size:15px }
+dd { margin:0; font-size:16px; text-align:right }
+#analysis details, #inputs .advanced { border-top:1px solid var(--line); padding-top:8px }
+#analysis details p { margin:8px 0 16px }
+#inputs .advanced > summary, #analysis summary { color:#dbdcdd; font-size:15px }
+#inputs .row, #inputs label { gap:8px }
+#inputs .row { flex-wrap:wrap }
+#inputs > details { padding-top:8px }
+#inputs details[open] > summary { margin-bottom:12px }
+#inputs fieldset:first-of-type { border-top:0; padding-top:0 }
+#inputs .advanced + .row { margin-block:16px }
+#json p { max-width:58ch }
+#results .row { gap:12px }
+#dose small { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+#analysis #trials { gap:24px }
+#analysis #trials small { margin-top:8px }
+#trials b { margin-top:4px }
+#analysis #trials .bad { font-size:15px; line-height:1.5 }
+#analysis details p, #analysis details small { overflow-wrap:anywhere }
+dialog header h2,#guide h2 { font-size:18px; font-weight:550 }
+dialog footer { display:flex; gap:8px; justify-content:end; border-top:1px solid var(--line); border-bottom:0 }
+#content { overflow:auto; overscroll-behavior:contain; padding:24px; min-height:0; overflow-wrap:anywhere }
+#inputs, #analysis, #trials, #guide, #explanation, #json { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; min-width:0 }
+#desk > #guide { width:min(100%,580px); align-self:start; padding:28px 0; overflow-wrap:anywhere }
+#desk > #guide h2 { font-size:26px }
+#guide article, #inputs > details, #trials > div, #explanation article + article { border-top:1px solid var(--line); padding-top:20px }
+#guide article > * + *, #inputs details > * + * { margin-top:12px }
+#guide article h2 { font-size:16px }
+#guide article p,#analysis p { color:#ceced1; white-space:pre-wrap }
+#guide article > div { display:flex; justify-content:space-between; gap:16px; align-items:baseline }
+#guide article > div small { text-align:right }
+label,small,#analysis .muted,#json p,#guide p,#inputs .muted { font-size:14px; line-height:1.5; color:var(--muted) }
+#analysis strong { font-weight:550; font-size:20px }
+#analysis small,#guide small { display:block }
+#trials small { margin-top:4px }
+#trials > div { border-left:3px solid; padding:0 0 0 12px; border-top:0 }
+#trials b { display:block; font-weight:550 }
+input,textarea { padding:8px 12px; font-size:16px; background:#141415; border-radius:8px; min-height:44px }
+input[type=checkbox] { min-height:0; width:24px; height:24px; margin:0 }
+label:has(input[type=checkbox]) { display:flex; align-items:center; min-height:44px }
+textarea { min-height:84px; resize:vertical }
+#source { font:16px/1.55 ui-monospace,monospace; min-height:42dvh }
+summary { cursor:pointer; min-height:44px; padding-block:12px; font-weight:500 }
+#inputs .row { align-items:end }
+#inputs .row label { flex-basis:96px }
+#inputs button { padding:8px 12px; border:1px solid var(--line); font-size:14px }
+#inputs > button { justify-self:start }
+fieldset { margin:0; min-width:0; border:0; padding:12px 0; border-top:1px solid var(--line) }
+fieldset > * + * { margin-top:12px }
+#problem { margin:0; padding:12px 20px; font-size:14px; border-top:1px solid var(--line); overflow-wrap:anywhere; max-height:24dvh; overflow:auto }
+@media (hover:hover) and (pointer:fine) { button:not(.primary):hover, select:hover,summary:hover { background-color:#ffffff0d } .primary:hover { background-color:#ddd } }
+@media (max-width:660px) {
+  #preset { font-size:16px }
+  #steps { padding-inline:8px; gap:8px }
+  #steps svg { display:none }
+  #vessel { width:min(56cqw,28svh); margin:12px auto 96px }
+  #dose { left:50%; width:94cqw; text-align:center; top:calc(100% + 18px); transform:translateX(-50%); font-size:24px }
+  #dose::before,#dose::after { display:none }
+  #volume { right:81%; width:33cqw; font-size:18px }
+  #volume::after { left:calc(100% + 9px); width:min(6.6cqw,3.3svh) }
+  #volume::before { left:calc(100% + 6px + min(6.6cqw,3.3svh)) }
+  #floor { bottom:13% }
+  .reading small { font-size:14px }
+  #legend { gap:12px 16px }
+  #plot { height:39svh }
+  dialog { margin:auto auto 0; width:100%; max-width:100%; border-radius:16px 16px 0 0; max-height:89dvh }
+  dialog footer { padding-bottom:max(12px,env(safe-area-inset-bottom)) }
+}
+@media (max-height:550px) {
+  :root { --edge:8px }
+  #desk { padding-block:8px }
+  #vessel { width:min(28cqw,32svh); margin:0 auto }
+  #dose { width:29cqw; left:112%; top:68%; transform:translateY(-50%); text-align:left; font-size:18px }
+  #volume { width:31cqw; right:88% }
+  #plot { height:35svh }
+}
 </style>
 <main>
-  <header><h1>Experiment lab</h1>
-    <div class="row"><button id="open">Open plan</button><button id="save">Save plan</button><input type="file" accept=".json" id="file" hidden></div>
-  </header>
-  <div class="row" id="toolbar">
-    <select id="preset" aria-label="Example procedure"></select>
-    <button id="list" disabled>Materials list</button><button id="csv" disabled>Export CSV</button>
-    <button id="run" class="primary">Run</button><button id="stop" hidden>Stop</button>
-  </div>
-  <div id="incoming" class="row" hidden>
-    <span role="status"></span><button id="published">Open published plan</button>
-  </div>
-  <p id="state" role="status"></p>
-  <div class="split">
-    <div class="panel" id="outcome">
-      <section id="results" hidden>
-        <div class="row"><h2>Compare trials</h2><select id="field" aria-label="Plotted state"></select></div>
-        <p id="checks" class="muted"></p>
-        <canvas id="plot" aria-label="Trial trajectories with stage boundaries"></canvas>
-        <div id="trials"></div>
-        <p class="muted">Fixed-step RK4. A ratio above 1 exceeds your step-refinement tolerance. Sample checks can miss brief events, fast oscillations and stiff behavior. Compare with independent observations.</p>
-      </section>
-      <section id="guide"></section>
+  <header>
+    <div id="picker">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8m-6 0v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M7 14q3-2 6 0t4 0"/></svg>
+      <select id="preset" aria-label="Choose experiment"></select>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
     </div>
-    <section id="inputs" class="panel" aria-label="Procedure inputs"></section>
+    <div id="actions">
+      <button id="steps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h1m-1 6h1m-1 6h1M10 6h10m-10 6h10M10 18h10"/></svg>Steps</button>
+      <button id="more" aria-label="File options" aria-expanded="false" aria-controls="files"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3.5" d="M5 12h.1M12 12h.1M19 12h.1"/></svg></button>
+      <div id="files" hidden>
+        <button id="open">Open plan</button><input type="file" accept=".json" id="file" hidden>
+        <button id="save" disabled>Save plan</button>
+        <button id="list" disabled>Materials list</button>
+        <button id="csv" disabled>Export CSV</button>
+        <hr><button id="code">Edit JSON</button>
+      </div>
+    </div>
+  </header>
+  <div id="incoming" class="row" hidden><span role="status"></span><button id="published">Open published plan</button></div>
+  <div id="desk">
+    <section id="bench" hidden>
+      <div id="floor"></div>
+      <select id="substance" aria-label="Solution to inspect" hidden></select>
+      <div id="vessel">
+        <svg id="flask" viewBox="0 0 240 400" aria-hidden="true">
+  <defs>
+    <path id="wall" d="M100 19H140V156C140 213 221 229 221 309C221 365 183 381 160 385Q120 390 80 385C57 381 19 365 19 309C19 229 100 213 100 156Z"/>
+    <linearGradient id="glass">
+      <stop stop-color="#afc2cf" stop-opacity=".68"/><stop offset=".045" stop-color="#899eac" stop-opacity=".21"/>
+      <stop offset=".19" stop-color="#ecf6ff" stop-opacity=".3"/><stop offset=".28" stop-color="#f4f9fc" stop-opacity=".06"/>
+      <stop offset=".58" stop-color="#93a2af" stop-opacity=".04"/><stop offset=".86" stop-color="#93a2af" stop-opacity=".16"/>
+      <stop offset=".957" stop-color="#aac4dc" stop-opacity=".38"/><stop offset="1" stop-color="#d1e6f6" stop-opacity=".7"/>
+    </linearGradient>
+    <linearGradient id="neck">
+      <stop stop-color="#b6c8d2" stop-opacity=".75"/><stop offset=".09" stop-color="#09171d" stop-opacity=".9"/>
+      <stop offset=".21" stop-color="#f4f5f6" stop-opacity=".75"/><stop offset=".29" stop-color="#ced9e1" stop-opacity=".08"/>
+      <stop offset=".67" stop-color="#090c10" stop-opacity=".42"/><stop offset=".87" stop-color="#e5f5ff" stop-opacity=".56"/>
+      <stop offset=".96" stop-color="#283440" stop-opacity=".75"/><stop offset="1" stop-color="#bacdd7" stop-opacity=".78"/>
+    </linearGradient>
+    <radialGradient id="water" cx=".55" cy=".33" r=".72" fx=".63" fy=".17">
+      <stop stop-color="#3c657a" stop-opacity=".44"/><stop offset=".46" stop-color="#253f54" stop-opacity=".85"/>
+      <stop offset=".76" stop-color="#477592"/><stop offset=".95" stop-color="#9dd3e4"/><stop offset="1" stop-color="#53748c"/>
+    </radialGradient>
+    <linearGradient id="base" x2="0" y2="1">
+      <stop stop-color="#e1eef7" stop-opacity=".05"/><stop offset=".58" stop-color="#93afc2" stop-opacity=".52"/>
+      <stop offset=".71" stop-color="#1b3547" stop-opacity=".8"/><stop offset="1" stop-color="#c4efff" stop-opacity=".9"/>
+    </linearGradient>
+    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3.2"/></filter>
+  </defs>
+  <ellipse cx="120" cy="386" rx="91" ry="8" fill="#000" filter="url(#soft)"/>
+  <use href="#wall" fill="url(#glass)" stroke="#abbccb" stroke-opacity=".56"/>
+  <path d="M104 107H136V158C136 215 216 233 216 308C216 351 189 377 120 377S24 351 24 308C24 233 104 215 104 158Z" fill="url(#water)"/>
+  <ellipse cx="120" cy="107" rx="16" ry="3" stroke="#a8d7e7" fill="#82b5c9"/>
+  <path d="M100 22H140V148Q140 177 155 194H85Q100 177 100 148Z" fill="url(#neck)" opacity=".73"/>
+  <path d="M100 22H140V148Q140 178 157 198L169 212L71 212L83 198Q100 178 100 148Z" fill="url(#neck)" opacity=".2"/>
+  <ellipse cx="120" cy="374" rx="69" ry="13" fill="url(#base)" stroke="#c3e4f4" stroke-opacity=".4"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M24 315C28 354 65 372 123 372S209 351 216 315" stroke="#d7f6ff" stroke-opacity=".56" stroke-width="2.4" filter="url(#soft)"/>
+    <path d="M29 329C45 373 169 391 209 332" stroke="#ccf5ff" stroke-opacity=".64" stroke-width="1.8"/>
+    <path d="M100 109Q120 112 140 109" stroke="#fc8e5a" stroke-width="2.2"/>
+    <path d="M104 25V156Q104 186 80 208C46 242 20 264 24 313" stroke="#d5e4e9" stroke-opacity=".55" stroke-width="1.5"/>
+    <path d="M135 29V160Q135 186 160 210C198 245 212 267 215 301" stroke="#b4cddc" stroke-opacity=".35" stroke-width="1.6"/>
+    <path d="M111 26V161C111 212 38 226 38 310" stroke="#e6f6ff" stroke-opacity=".35" stroke-width="7" filter="url(#soft)"/>
+    <path d="M108 25V154M108 157Q108 184 84 211" stroke="#fff" stroke-opacity=".68" stroke-width="1.7"/>
+    <path d="M131 27V122M203 269Q215 292 209 329" stroke="#fff" stroke-opacity=".73"/>
+    <path d="M190 252Q215 286 198 332" stroke="#cbe1ec" stroke-width="10" stroke-opacity=".23" filter="url(#soft)"/>
+    <path d="M38 332Q43 352 68 358M143 379Q176 377 188 363" stroke="#edfaff" stroke-opacity=".77" stroke-width="2.5"/>
+  </g>
+  <path d="M58 240Q69 229 79 225Q47 265 48 297L37 301Q36 272 58 240Z" fill="white" opacity=".42"/>
+  <path d="M163 225L179 238Q196 259 195 268L189 266Q182 245 163 225Z" fill="white" opacity=".37"/>
+  <rect x="93" y="12" width="54" height="11" rx="4" fill="url(#neck)" stroke="#a6b6bf"/>
+  <ellipse cx="120" cy="13" rx="26" ry="4" fill="#42484c" stroke="#e3edf3" stroke-width="1.5"/>
+  <ellipse cx="120" cy="13" rx="20" ry="2" fill="#101318"/>
+  <text id="strength" text-anchor="middle" font-size="16" x="120" y="295" font-weight="500" fill="#eef7fb"></text>
+  <path d="M103 306H137" stroke="#dbeefa" stroke-opacity=".65"/>
+</svg>
+
+        <div class="reading" id="volume"></div>
+        <div class="reading" id="dose"></div>
+      </div>
+    </section>
+    <section id="results" hidden>
+      <div class="row"><select id="field" aria-label="Plotted state"></select><button id="flag" hidden></button></div>
+      <canvas id="plot" aria-label="Trial trajectories with stage boundaries"></canvas>
+      <div id="legend"></div>
+    </section>
+    <div id="pending" hidden><p id="prompt"></p><button id="resume" class="primary">Run</button></div>
   </div>
-  <details id="json" class="panel"><summary>Design a procedure · JSON</summary>
-    <p class="muted">Change the steps, state variables, equations, units, checks or sweep. Use t for time. Expressions accept +, -, *, /, ^, parentheses, pi, e, sin, cos, tan, exp, log, sqrt and abs. Stage overrides apply only for that step.</p>
-    <textarea id="source" spellcheck="false" aria-label="Procedure JSON"></textarea>
-    <div class="row"><button id="apply">Apply and run</button><button id="undo">Discard draft</button></div>
-  </details>
+  <p id="state" class="muted" role="status"></p>
+  <div class="dock" id="dock">
+    <button id="edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h4m4 0h8M4 16h8m4 0h4M8 5h4v6H8zM12 13h4v6h-4z"/></svg>Edit plan</button>
+    <button id="details"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.3"/></svg>Details</button>
+    <button id="stop" hidden>Stop</button>
+  </div>
+  <dialog id="panel" aria-labelledby="heading">
+    <header><h2 id="heading"></h2><button id="close" aria-label="Close panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12m0-12L6 18"/></svg></button></header>
+    <div id="content">
+      <section id="guide" hidden></section>
+      <section id="analysis" hidden>
+        <div id="explanation"></div>
+        <div id="diagnostics"><div id="trials"></div><details><summary>Numerical checks</summary><p id="checks" class="muted"></p>
+        <p class="muted">Fixed-step RK4 compares two time grids. A ratio above 1 exceeds your tolerance. Sampling can miss fast events and stiff behavior. Check against independent observations.</p></details></div>
+        <details><summary>Assumptions</summary><p id="assumptions"></p></details>
+      </section>
+      <section id="inputs" hidden></section>
+      <section id="json" hidden>
+        <p>Use t for time. Equations accept +, -, *, /, ^, parentheses, pi, e, sin, cos, tan, exp, log, sqrt and abs. Stage overrides apply only for that step.</p>
+        <textarea id="source" spellcheck="false" aria-label="Procedure JSON"></textarea>
+      </section>
+    </div>
+    <p id="problem" class="bad" role="alert" hidden></p>
+    <footer><button id="undo">Discard draft</button><button id="apply" class="primary">Apply and run</button><button id="run" class="primary">Run</button></footer>
+  </dialog>
 </main>
+
 <script>
 const instruction = (name, instruction, duration, set) => ({ name, instruction, duration, set })
 const salt = { kind: 'solute', name: 'Sodium chloride (NaCl)', solvent: 'water', target_mM: 100, final_mL: 250,
@@ -132,7 +325,10 @@ const fmt = n => +n.toPrecision(12)
 let result, revision = 0, plan, custom
 function message(text, error = false) {
   $('state').textContent = text
-  $('state').className = error ? 'bad' : 'muted'
+  $('state').className = 'muted' + (error ? ' bad' : '')
+  $('prompt').textContent = text
+  $('problem').textContent = text
+  $('problem').hidden = !error
 }
 function invalidate() {
   revision++
@@ -140,7 +336,11 @@ function invalidate() {
   $('save').disabled = $('csv').disabled = $('list').disabled = true
   $('stop').hidden = $('results').hidden = true
   $('run').disabled = $('apply').disabled = false
+  $('bench').hidden = $('steps').hidden = $('details').hidden = $('guide').hidden = true
+  $('pending').hidden = $('resume').hidden = $('edit').hidden = false
+  $('content').prepend($('guide'))
   $('guide').replaceChildren()
+  $('explanation').replaceChildren()
   $('trials').replaceChildren()
   $('plot').width = 1
   message('Inputs changed. Run again to refresh the results.')
@@ -184,7 +384,7 @@ function action(label, fn) {
 }
 function inputs(openStep) {
   const root = $('inputs'), m = plan.model
-  root.replaceChildren(el('h2', 'Plan inputs'))
+  root.replaceChildren()
   if (!m || plan.stages.some(s => s.materials?.length)) root.append(input(plan, 'copies', 'Physical copies'))
   if (m) {
     root.append(row(input(m, 'steps', 'Intervals / step'), input(m, 'rtol', 'Relative tolerance')))
@@ -202,14 +402,22 @@ function inputs(openStep) {
     const details = el('details')
     details.open = openStep === i || openStep == null && !!step.materials?.some(r => r.kind !== 'item')
     details.append(el('summary', i + 1 + '. ' + (step.name || 'New step')))
-    details.append(input(step, 'name', 'Step name', 'text'), input(step, 'instruction', 'Instructions', 'textarea'))
+    const description = el('details')
+    description.className = 'advanced'
+    description.open = !step.instruction
+    description.append(el('summary', 'Step instructions'), input(step, 'name', 'Step name', 'text'),
+      input(step, 'instruction', 'Instructions', 'textarea'))
     if (m) {
       details.append(input(step, 'duration', 'Duration · ' + m.timeUnit))
       for (const key of Object.keys(step.set || {})) details.append(input(step.set, key, key + ' · ' + m.parameters[key].unit))
     }
+    if (!step.materials?.length) details.append(description)
     const update = () => { revise(); inputs(i) }
     for (const [j, item] of (step.materials || []).entries()) {
       const group = el('fieldset')
+      const options = el('details')
+      options.className = 'advanced'
+      options.append(el('summary', item.kind === 'item' ? 'Item options' : 'Instrument and reference'))
       group.append(input(item, 'name', item.kind === 'item' ? 'Item' : 'Compound and form', 'text'))
       if (item.kind === 'item') {
         const shared = el('input'), label = el('label', 'Share across copies')
@@ -220,20 +428,24 @@ function inputs(openStep) {
         group.append(row(input(item, 'quantity', 'Quantity'), input(item, 'unit', 'Unit', 'text')), label)
       } else {
         const solid = item.kind === 'solute', u = solid ? 'mg' : 'mL'
-        group.append(input(item, 'solvent', 'Solvent', 'text'),
-          row(input(item, 'target_mM', 'Target mM'), input(item, 'final_mL', 'Final mL')),
-          solid ? row(input(item, 'molar_g_mol', 'g/mol'), input(item, 'purity_pct', 'Purity %')) : input(item, 'stock_mM', 'Stock mM'))
-        if ('increment' in item) group.append(input(item, 'increment', 'Instrument increment · ' + u))
-        if ('amountError' in item) group.append(row(input(item, 'amountError', '± ' + u), input(item, 'volumeError_mL', 'Final ± mL')))
-        group.append(action('increment' in item || 'amountError' in item ? 'Remove instrument settings' : '+ Instrument settings', () => {
+        group.append(row(input(item, 'target_mM', 'Target (mM)'), input(item, 'final_mL', 'Final volume (mL)')),
+          input(item, 'solvent', 'Solvent', 'text'),
+          solid ? row(input(item, 'molar_g_mol', 'Mass (g/mol)'), input(item, 'purity_pct', 'Purity %')) : input(item, 'stock_mM', 'Stock mM'))
+        if ('increment' in item) options.append(input(item, 'increment', 'Instrument increment · ' + u))
+        if ('amountError' in item) options.append(row(input(item, 'amountError', '± ' + u), input(item, 'volumeError_mL', 'Final ± mL')))
+        options.append(action('increment' in item || 'amountError' in item ? 'Remove instrument settings' : '+ Instrument settings', () => {
           if ('increment' in item || 'amountError' in item) {
             delete item.increment; delete item.amountError; delete item.volumeError_mL
           } else item.increment = item.amountError = item.volumeError_mL = null
           update()
+          const fresh = root.querySelectorAll(':scope > details')[i].querySelectorAll('fieldset')[j]
+          fresh.querySelector('details').open = true
+          fresh.scrollIntoView({ block:'nearest' })
         }))
       }
-      group.append(input(item, 'source', 'Reference (optional)', 'text'))
-      group.append(action('Remove', () => { step.materials.splice(j, 1); update() }))
+      options.append(input(item, 'source', 'Reference (optional)', 'text'))
+      options.append(action('Remove item', () => { step.materials.splice(j, 1); update() }))
+      group.append(options)
       details.append(group)
     }
     const add = (label, item) => action('+ ' + label, () => {
@@ -241,6 +453,7 @@ function inputs(openStep) {
       items.push({ name: '', ...item })
       update()
     })
+    if (step.materials?.length) details.append(description)
     details.append(el('small', 'Add supplies or separate solutions. Each solution has its own final volume.'),
       row(add('Item', { kind: 'item', quantity: 1, unit: 'piece' }), add('Solid', { kind: 'solute' }), add('Stock', { kind: 'stock' })))
     if (plan.stages.length > 1) details.append(action('Remove step', () => { plan.stages.splice(i, 1); update() }))
@@ -250,32 +463,121 @@ function inputs(openStep) {
     plan.stages.push({ name: 'New step', instruction: '' })
     revise(); inputs(plan.stages.length - 1)
   }))
-  root.append(input(plan, 'title', 'Title', 'text'), input(plan, 'assumptions', 'Assumptions', 'textarea'),
-    el('small', 'Use the JSON below for equations and checks. Save your plan before leaving this page.'),
-    action('Run plan', () => { $('run').click(); $('state').scrollIntoView() }))
+  const notes = el('details')
+  notes.open = !plan.title || !plan.assumptions
+  notes.append(el('summary', 'Title and assumptions'), input(plan, 'title', 'Title', 'text'),
+    input(plan, 'assumptions', 'Assumptions', 'textarea'))
+  if (notes.open) root.prepend(notes)
+  else root.append(notes)
+}
+function panel(id, title) {
+  for (const view of $('content').children) view.hidden = view.id !== id
+  $('heading').textContent = title
+  $('panel').querySelector('footer').hidden = !['inputs', 'json'].includes(id)
+  $('apply').hidden = $('undo').hidden = id !== 'json'
+  $('run').hidden = id !== 'inputs'
+  $('problem').hidden = !$('state').classList.contains('bad') || !!result
+  $('content').scrollTop = 0
+  $('panel').showModal()
+}
+$('edit').onclick = () => $('inputs').inert ? $('code').click() : panel('inputs', 'Edit plan')
+$('code').onclick = () => panel('json', 'Edit JSON')
+$('steps').onclick = () => panel('guide', 'Steps')
+$('flag').onclick = $('details').onclick = () => panel('analysis', 'Details')
+$('close').onclick = () => $('panel').close()
+$('panel').onclick = event => {
+  if (event.target !== $('panel')) return
+  const { left, top, right, bottom } = $('panel').getBoundingClientRect()
+  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) $('panel').close()
+}
+function menu(open) {
+  $('files').hidden = !open
+  $('more').ariaExpanded = String(open)
+}
+$('more').onclick = () => menu($('files').hidden)
+document.addEventListener('click', event => { if (!$('more').contains(event.target)) menu(false) })
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !$('files').hidden) { menu(false); $('more').focus() }
+})
+$('resume').onclick = () => $('run').click()
+
+function disclosure(title, ...items) {
+  const details = el('details')
+  details.append(el('summary', title), ...items)
+  return details
+}
+function measurement(item, part, copies) {
+  const info = el('article'), amount = el('div', fmt(part.amount) + ' ' + part.units)
+  amount.className = 'value'
+  const values = el('dl')
+  function stat(key, value) {
+    const line = el('div')
+    line.className = 'stat'
+    line.append(el('dt', key), el('dd', value))
+    values.append(line)
+  }
+  stat('Target', item.target_mM + ' mM')
+  stat('Final volume', item.final_mL + ' mL')
+  stat('Solvent', item.solvent)
+  if (copies > 1) stat('Total for ' + copies + ' copies', fmt(part.total) + ' ' + part.units)
+  stat('Nominal concentration', +part.achieved.toPrecision(7) + ' mM')
+  if (part.bounds) stat('Estimated range', part.bounds.map(n => +n.toPrecision(6)).join(' to ') + ' mM')
+  const calc = disclosure('Calculation', el('p', part.detail))
+  if (part.source) calc.append(el('small', part.source))
+  info.append(el('h2', part.name), amount, values, calc)
+  return info
 }
 function showGuide() {
   const { guide, plan } = result
-  const root = $('guide')
-  root.replaceChildren(el('h2', plan.title), el('small', plan.assumptions))
+  const root = $('guide'), choices = []
+  root.replaceChildren(el('h2', plan.title))
+  $('explanation').replaceChildren()
+  $('assumptions').textContent = plan.assumptions
+  $('assumptions').parentElement.open = false
+  $('checks').parentElement.open = false
+  $('diagnostics').hidden = !plan.model
+  let index = 0
   plan.stages.forEach((step, i) => {
     const section = el('article')
     section.append(el('h2', (i + 1) + '. ' + step.name), el('p', step.instruction))
     if (plan.model) section.append(el('small', [step.duration + ' ' + plan.model.timeUnit,
       ...Object.entries(step.set || {}).map(([k, v]) => k + ' = ' + v + ' ' + plan.model.parameters[k].unit)].join(' · ')))
-    for (const part of guide.list.filter(p => p.step === i)) {
-      const block = el('div')
-      if (part.required == null) block.append(el('b', part.name), ' · ' + part.detail)
-      else {
-        block.className = 'material'
-        const verb = part.units === 'mg' ? 'Weigh ' : 'Measure '
-        block.append(el('b', part.name), el('strong', verb + fmt(part.amount) + ' ' + part.units + ' per copy'), el('p', part.detail))
+    for (const item of step.materials || []) {
+      const part = guide.list[index++], block = el('div')
+      if (part.required == null) {
+        block.append(el('span', part.name), el('small', part.detail))
+        if (part.source) section.append(block, el('small', part.source))
+        else section.append(block)
+        continue
       }
-      if (part.source) block.append(el('small', part.source))
-      section.append(block)
+      const verb = part.units === 'mg' ? 'Weigh ' : 'Measure '
+      const instruction = verb + fmt(part.amount) + ' ' + part.units + ' per copy'
+      block.append(el('span', part.name), el('small', instruction))
+      section.append(block, el('small', 'Bring to ' + item.final_mL + ' mL with ' + item.solvent))
+      $('explanation').append(measurement(item, part, plan.copies))
+      choices.push({ item, part })
     }
     root.append(section)
   })
+  const outline = !plan.model && !choices.length
+  $('pending').hidden = true
+  $('steps').hidden = outline
+  $('details').hidden = $('edit').hidden = false
+  if (outline) { $('desk').append(root); root.hidden = false }
+  if (plan.model || outline) return
+  $('bench').hidden = false
+  const select = $('substance')
+  select.hidden = choices.length === 1
+  select.replaceChildren(...choices.map(({ item }, i) => new Option((i + 1) + '. ' + item.name)))
+  select.onchange = () => {
+    const { item, part } = choices[select.selectedIndex]
+    $('strength').textContent = item.target_mM + ' mM'
+    $('strength').setAttribute('font-size', Math.min(16, 192 / $('strength').textContent.length))
+    $('volume').replaceChildren(item.final_mL + ' mL', el('small', 'Final volume'))
+    $('dose').replaceChildren(fmt(part.amount).toLocaleString('en-US', { maximumSignificantDigits:12 }) + ' ' + part.units, el('small', item.name))
+    $('dose').title = item.name
+  }
+  select.onchange()
 }
 
 const colors = ['#a2e9cb', '#fac481', '#9dbbff', '#f199bf', '#cfabff', '#afe37a']
@@ -295,9 +597,10 @@ function plot() {
   const scale = Math.max(Math.abs(min), Math.abs(max)) || 1
   const X = t => 60 + t / total * (w - 82)
   const Y = y => min === max ? h / 2 : 30 + (max / scale - y / scale) / (max / scale - min / scale) * (h - 64)
-  g.font = '12px system-ui'; g.fillStyle = '#adb4b5'; g.strokeStyle = '#283436'
+  g.font = '14px system-ui'; g.fillStyle = '#adb4b5'; g.strokeStyle = '#283436'
   for (let i = 0; i <= 4; i++) {
-    const v = min * (1 - i / 4) + max * (i / 4)
+    const tick = min * (1 - i / 4) + max * (i / 4)
+    const v = min < 0 && max > 0 && Math.abs(tick / scale) < 1e-5 ? 0 : tick
     g.beginPath(); g.moveTo(60, Y(v)); g.lineTo(w - 22, Y(v)); g.stroke()
     g.fillText(+v.toPrecision(4), 5, Y(v) + 4, 50)
     if (min === max) break
@@ -312,6 +615,7 @@ function plot() {
   g.fillText('0', 60, h - 10)
   g.textAlign = 'right'; g.fillText(fmt(total) + ' ' + model.timeUnit, w - 20, h - 10, w - 105)
   $('trials').replaceChildren()
+  $('legend').replaceChildren()
   trials.forEach(({ value, samples, error, failure }, i) => {
     const color = colors[i % colors.length], box = el('div')
     g.setLineDash(i < colors.length ? [] : [6, 4]); g.lineWidth = 2; g.strokeStyle = color; g.beginPath()
@@ -319,6 +623,10 @@ function plot() {
     g.stroke()
     box.style.borderColor = color
     const label = model.sweep ? model.sweep.key + ' = ' + value + ' ' + model.parameters[model.sweep.key].unit : 'Trial 1'
+    const title = el('span', label)
+    title.style.setProperty('--series', color)
+    if (i >= colors.length) title.className = 'dashed'
+    $('legend').append(title)
     box.append(el('span', label), el('b', +samples.at(-1).y[j].toPrecision(7) + ' ' + model.states[$('field').value].unit))
     const at = point => ' at ' + fmt(point.t) + ' ' + model.timeUnit + ' · ' + stages[point.stage].name
     const info = el('small', 'Refinement ratio ' + +error.ratio.toPrecision(4) + (error.key ? ' · ' + error.key + at(error) : '') +
@@ -348,6 +656,8 @@ async function run() {
   let mark = start
   $('run').disabled = $('apply').disabled = true
   $('stop').hidden = false
+  $('edit').hidden = $('resume').hidden = true
+  $('panel').close()
   message('Checking procedure…')
   try {
     const next = await simulate($('source').value, async () => {
@@ -364,6 +674,7 @@ async function run() {
     inputs()
     showGuide()
     const { trials } = next, m = plan.model
+    if ($('preset').selectedIndex === examples.length) $('preset').selectedOptions[0].textContent = 'My plan · ' + plan.title
     $('save').disabled = $('list').disabled = false
     $('csv').hidden = !m
     $('list').textContent = next.guide.list.length ? 'Materials list' : 'Step guide'
@@ -372,10 +683,12 @@ async function run() {
       $('field').replaceChildren(...Object.entries(m.states).map(([key, s]) => new Option(key + ' · ' + s.unit, key)))
       $('checks').textContent = (m.checks?.length ? 'Check bounds · ' + m.checks.map(c => c.name +
         ' [' + (c.min ?? '−∞') + ', ' + (c.max ?? '∞') + ']').join(' · ') : 'No bounds supplied') +
-        ' · final values below'
+        ' · final values shown above'
       plot()
     }
     const count = trials.filter(t => t.failure || t.error.ratio > 1).length
+    $('flag').hidden = !count
+    $('flag').textContent = count + (count === 1 ? ' trial flagged' : ' trials flagged')
     const summary = []
     if (m) summary.push(trials.length + (trials.length === 1 ? ' trial' : ' trials'), count + ' flagged', elapsed.toFixed(1) + ' ms')
     if (!m || next.guide.list.length) summary.push(plan.copies + (plan.copies === 1 ? ' physical copy' : ' physical copies'),
@@ -385,6 +698,7 @@ async function run() {
     if (id !== revision) return
     invalidate()
     message('Unresolved · ' + e.message, true)
+    $('edit').click()
   } finally {
     if (id === revision) {
       $('stop').hidden = true
@@ -404,7 +718,8 @@ function choose() {
     invalidate()
     $('source').value = JSON.stringify(plan, null, 2)
     inputs(0)
-    message('Give your plan a title and assumptions, then fill in the first step.')
+    message('Add the first step, title and assumptions.')
+    $('edit').click()
     return
   }
   draft(JSON.stringify(examples[$('preset').selectedIndex], null, 2) ?? custom)
@@ -428,7 +743,6 @@ $('file').onchange = async () => {
     draft(text)
     remember()
     await run()
-    if (!result && $('inputs').inert) $('json').open = true
   } catch (e) { if (id === revision) message(e.message, true) }
 }
 $('preset').replaceChildren(...examples.map(p => new Option(p.title)), Object.assign(new Option('My plan'), { disabled: true }),
@@ -447,7 +761,6 @@ async function refresh() {
       $('preset').selectedIndex = examples.length + 2
       draft(text)
       await run()
-      if (id === publication && !result && $('inputs').inert) $('json').open = true
     }
     $('incoming').hidden = $('published').hidden = false
   } catch (e) {
@@ -457,6 +770,9 @@ async function refresh() {
     $('incoming').hidden = false
   }
 }
-if (preview) $('guide').append(el('h2', 'Measurements and simulations'), ...examples.map(p => el('p', p.title)))
+if (preview) {
+  $('bench').hidden = false
+  $('strength').textContent = salt.target_mM + ' mM'
+}
 else { choose(); watchFiles(refresh) }
 </script>
