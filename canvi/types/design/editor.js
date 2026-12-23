@@ -105,7 +105,11 @@
     index = { title: info.title, boards: {}, order: [], notes: {}, ...JSON.parse((await text('canvas.json')) || '{}') }
     index.order = [...new Set([...index.order, ...Object.keys(index.boards)])].filter(n => index.boards[n])
     base = norm(index)
-    await Promise.all(index.order.map(async name => (mount(name, (await text(name)) || BLANK).hash = info.files['project/' + name]?.hash)))
+    // Read concurrently, but keep keyboard and DOM order independent of network timing.
+    const sources = await Promise.all(index.order.map(name => text(name)))
+    index.order.forEach((name, i) => {
+      mount(name, sources[i] || BLANK).hash = info.files['project/' + name]?.hash
+    })
     layout()
     open()
   }

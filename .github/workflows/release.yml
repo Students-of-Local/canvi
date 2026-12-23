@@ -1,14 +1,42 @@
-# Every change to main is built for the three kinds of machine and published as
-# the release install.sh downloads from.
-name: release
+name: Canvi
 on:
+  pull_request:
   push:
     branches: [main]
+
 permissions:
-  contents: write
-concurrency: release
+  contents: read
+
 jobs:
+  test:
+    name: Canvi tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: canvi
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: canvi/go.mod
+          cache: false
+      - run: go build -o canvi . && go test ./...
+      - run: node test/e2e.mjs
+        env:
+          CHROME: google-chrome
+
   release:
+    needs: test
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+    concurrency: release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,5 +54,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest canvi-linux-amd64 canvi-linux-arm64 canvi-darwin-arm64 --target "$GITHUB_SHA" --title "Latest build" --notes "Built from $GITHUB_SHA. install.sh downloads these."
+          gh release create "build-$GITHUB_SHA" canvi-linux-amd64 canvi-linux-arm64 canvi-darwin-arm64 \
+            --target "$GITHUB_SHA" --latest --title "Canvi ${GITHUB_SHA:0:8}" --notes "Built from $GITHUB_SHA."

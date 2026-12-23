@@ -889,6 +889,7 @@ await test('slides: a long deck opens on its first slide, and artboards too smal
   await p.until('the canvas at phone width', async () => { const f = await first(); return f && f[2] === 390 && f[1] > 300 }) // the view follows the screen until it is moved
   const [left, width, screen] = await first()
   assert.ok(left >= 0 && width > screen * 0.8 && left + width <= screen, `the first slide fills the phone: ${left} ${width} ${screen}`)
+  assert.deepEqual(await p.frame(`Array.from(document.querySelectorAll('.board .label span'), s => s.textContent)`), names.map((_, i) => 'Slide ' + (i + 1)))
   assert.equal(await p.frame(`getComputedStyle(document.querySelector('.label')).display`), 'flex')
   await p.frame(`document.getElementById('fit').click()`) // Fit still shows everything
   assert.ok((await first())[1] < 48)
