@@ -73,7 +73,8 @@ textarea { min-height: 74px; resize: vertical }
   }
   async function load(file, automatic = false, token = ++revision) {
     if (file.size > (automatic ? limit : 2 * limit)) throw Error('Use evidence up to 1 MiB or a notebook up to 2 MiB.')
-    const data = JSON.parse(await file.text())
+    const json = JSON.parse(await file.text())
+    const data = json?.ok === true && json.data ? json.data : json
     if (!Array.isArray(data?.results) || data.results.length > 200) throw Error('Expected a results array with at most 200 sources.')
     const rows = data.results.map(r => {
       if (typeof r?.title !== 'string' || typeof r.source_url !== 'string' || typeof r.snippet !== 'string') throw Error('Each source needs title, source_url and snippet.')

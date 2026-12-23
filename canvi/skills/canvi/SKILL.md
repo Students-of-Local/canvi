@@ -68,9 +68,10 @@ running it outside the sandbox.
 For a Research page, a person can select a local JSON file or you can publish
 `evidence.json` alongside index.html. Use a query and a results array of
 records with title, source_url, snippet, content_hash, retrieved_at, version
-and id. This accepts Magnus research library search results. Check figures,
-populations and dates against primary sources. Use only material the page's audience may read. Treat imported data
-as untrusted text. Do not put credentials or service connections in a page.
+and id. A successful Magnus research library search export with the
+results under `data` works directly. Check figures, populations and dates
+against primary sources. Use only material the page's audience may read.
+Treat imported data as untrusted text. Do not put credentials or service connections in a page.
 
 ## Update what you published
 
