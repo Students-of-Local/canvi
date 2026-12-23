@@ -26,7 +26,8 @@ if [ -z "$ROLE" ]; then
 fi
 
 mkdir -p ~/.local/bin ~/.config/canvi
-if [ ! -f "$bin.new" ]; then
+candidate="$bin.new"
+if [ ! -f "$candidate" ]; then
   case "$(uname -sm)" in
     'Linux x86_64') t=linux-amd64 ;; 'Linux aarch64') t=linux-arm64 ;; 'Darwin arm64') t=darwin-arm64 ;;
     *) echo "no build for $(uname -sm); build one with: cd canvi && cargo build --release --locked && cp target/release/canvi ~/.local/bin/canvi.new" >&2; exit 1 ;;
@@ -36,11 +37,11 @@ if [ ! -f "$bin.new" ]; then
   trap 'rm -rf "$scratch"' EXIT
   curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$scratch/canvi-$t" \
     "https://github.com/$REPO/releases/latest/download/canvi-$t"
-  test -s "$scratch/canvi-$t"
-  mv "$scratch/canvi-$t" "$bin.new"
+  candidate="$scratch/canvi-$t"
+  test -s "$candidate"
 fi
-chmod 755 "$bin.new"
-mv "$bin.new" "$bin"
+chmod 755 "$candidate"
+mv "$candidate" "$bin"
 
 if [ "$ROLE" = server ]; then
   command -v systemctl >/dev/null || { echo "the host needs Linux with systemd; elsewhere run: canvi serve --url URL, behind tailscale serve" >&2; exit 1; }

@@ -591,11 +591,22 @@ await test('the skills ship inside the binary, and install.sh sets a machine up 
 test "$1 $2 $3 $4 $5 $6 $7" = '-q -fsSL --proto =https --proto-redir =https -o' || exit 9
 case "$9" in https://github.com/Students-of-Local/canvi/releases/latest/download/canvi-*) ;; *) exit 9 ;; esac
 echo partial > "$8"
-exit 8
+exit "\${CANVI_DOWNLOAD_STATUS:-8}"
 `, { mode: 0o755 })
-  const failed = spawnSync('bash', [join(root, '..', 'install.sh'), url], { env: { PATH: `${stubs}:${process.env.PATH}`, HOME: home } })
-  assert.equal(failed.status, 8)
-  assert.deepEqual(readdirSync(join(home, '.local/bin')), [])
+  // Simulate a late failure too, after curl completes but before the replacement.
+  writeFileSync(join(home, '.local/bin/canvi'), 'previous', { mode: 0o755 })
+  writeFileSync(join(stubs, 'mv'), `#!/bin/bash
+if [[ "$2" == "$HOME/.local/bin/canvi" && "$CANVI_DOWNLOAD_STATUS" == 0 ]]; then exit 7; fi
+exec /bin/mv "$@"
+`, { mode: 0o755 })
+  for (const [download, expected] of [['8', 8], ['0', 7]]) {
+    const failed = spawnSync('bash', [join(root, '..', 'install.sh'), url], {
+      env: { PATH: `${stubs}:${process.env.PATH}`, HOME: home, CANVI_DOWNLOAD_STATUS: download },
+    })
+    assert.equal(failed.status, expected)
+    assert.deepEqual(readdirSync(join(home, '.local/bin')), ['canvi'])
+    assert.equal(read('.local/bin/canvi'), 'previous')
+  }
   // As a machine that uses the canvas, twice over, then as an update with nothing said.
   for (const args of [[url], [url], []]) assert.match(install(...args), /ok +server reachable/)
   assert.match(read('.claude/skills/canvi/SKILL.md'), /canvi publish/)
