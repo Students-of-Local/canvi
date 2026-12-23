@@ -72,6 +72,36 @@ let page // artifact id of the plain page used across tests
 
 // ---------------------------------------------------------------- publishing
 
+await test('publishing a release skips late builds and fails closed on lookup errors', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8')
+  const publish = workflow.split('      - name: Publish\n')[1].split('        run: |\n')[1]
+  // Exercise the actual publish step offline. No external commands can run.
+  function run(sha, head, existing = '') {
+    return spawnSync('bash', ['-eu', '-c', `
+      PATH=/nonexistent
+      gh() {
+        case "$1 $2" in
+          "api repos/test/canvi/git/ref/heads/main") [[ -n "$HEAD_SHA" ]] || return 1; echo "$HEAD_SHA" ;;
+          "release view") [[ -n "$EXISTING" ]] || return 1; echo "$EXISTING" ;;
+          "release create") echo "created $3" ;;
+          *) exit 2 ;;
+        esac
+      }
+      ${publish}`], { encoding: 'utf8', env: { GITHUB_REPOSITORY: 'test/canvi', GITHUB_SHA: sha, HEAD_SHA: head, EXISTING: existing } })
+  }
+  const current = run('new', 'new')
+  assert.equal(current.status, 0, current.stderr)
+  assert.match(current.stdout, /created build-new/)
+  const late = run('old', 'new')
+  assert.equal(late.status, 0, late.stderr)
+  assert.doesNotMatch(late.stdout, /created/)
+  assert.notEqual(run('new', '').status, 0)
+  const retry = run('new', 'new', 'complete')
+  assert.equal(retry.status, 0, retry.stderr)
+  assert.doesNotMatch(retry.stdout, /created/)
+  assert.notEqual(run('new', 'new', 'incomplete').status, 0)
+})
+
 await test('publish, read back, list', () => {
   const out = canvi(['publish', file('page.html', '<title>First page</title><h1>one</h1>'), '--msg', 'first'])
   page = idOf(out)
@@ -852,6 +882,43 @@ await test('what the person selected is readable by the agent', async () => {
 const board = (x, title) => ({ x, y: 0, w: 1280, h: 720, title })
 const slide = t => `<div style="height: 100%; display: grid; place-items: center"><h1 style="margin: 0; font-size: 84px">${t}</h1></div>\n`
 
+await test('slides: a reorder during initial reads keeps content with each slide', async () => {
+  const id = idOf(canvi(['new', 'slides', '--title', 'Race']))
+  const deck = { title: 'Race', order: ['01.html', '02.html'], notes: {}, boards: { '01.html': board(0, 'One'), '02.html': board(1360, 'Two') } }
+  const publish = () => {
+    file('race/project/canvas.json', JSON.stringify(deck))
+    canvi(['publish', join(tmp, 'race'), '--id', id])
+  }
+  file('race/project/01.html', slide('First'))
+  file('race/project/02.html', slide('Second'))
+  publish()
+  // Let the network finish, but hold the first response inside the editor.
+  const p = await browser.open(`${url}/a/${id}`, undefined, `{
+    const read = window.fetch
+    window.fetch = async (...args) => {
+      const response = await read(...args)
+      if (args[0] === '01.html' && !window.resume) await new Promise(resolve => window.resume = resolve)
+      return response
+    }
+    addEventListener('message', e => { if (e.data?.event?.type === 'version') window.reordered = true })
+  }`)
+  try {
+    await p.waitForFrame("typeof window.resume === 'function'")
+    deck.order.reverse()
+    file('race/project/02.html', slide('Updated'))
+    publish()
+    await p.waitForFrame('window.reordered')
+    await p.frame('window.resume()')
+    await p.waitForFrame("document.getElementById('status').textContent === 'Saved · v3' && document.getElementById('play').textContent === 'Present'")
+    assert.equal(await p.frame(`${shadow('One')}.querySelector('h1').textContent`), 'First')
+    assert.equal(await p.frame(`${shadow('Two')}.querySelector('h1').textContent`), 'Updated')
+    await p.frame("document.getElementById('play').click()")
+    assert.equal(await p.frame("document.querySelector('#stage .frame').shadowRoot.querySelector('h1').textContent"), 'Updated')
+  } finally {
+    await p.close()
+  }
+})
+
 await test('slides: a deck is a canvas that presents one slide at a time', async () => {
   const out = canvi(['new', 'slides', '--title', 'Quarterly'])
   const id = idOf(out)
@@ -1104,10 +1171,14 @@ await test('the shell: the sidebar filters and creates, items on screen are prev
   assert.equal(await p.eval(`keys + ':' + document.activeElement.tagName`), 'canvi:BODY')
   await p.eval(`[...document.querySelectorAll('.side .menu a')].find(a => a.textContent.startsWith('Sheet')).click()`)
   await p.waitFor(`document.querySelector('h1').textContent === 'Sheet' && document.querySelectorAll('.item').length > 0 && [...document.querySelectorAll('.item .dim')].every(s => s.textContent.startsWith('sheet'))`)
-  // The one sheet is shown as itself, without its toolbar, and cannot be written through the preview.
+  // Other sheets (including empty ones) can attach before the populated preview.
+  const budget = `[...document.querySelectorAll('.item')].find(el => el.textContent.includes('Trip budget'))?.querySelector('iframe.in')?.src`
+  await p.waitFor(budget)
+  p.useFrame(await p.eval(budget))
   await p.waitForFrame(`document.querySelectorAll('tbody tr').length > 0 && getComputedStyle(document.getElementById('bar')).display === 'none'`)
   await p.frame(`void canvi.use('db').then(db => db.collection('rows').doc('x').set({ a: 'from a preview' })).catch(e => (window.refused = e.code))`)
   await p.waitForFrame(`window.refused === 'not_writer'`)
+  p.useFrame(null)
   const picture = `getComputedStyle(document.querySelector('.cover i')).backgroundImage.includes('fresco.webp')`
   await p.eval(`document.querySelector('.tile[title=Fresco]').click()`)
   await p.waitFor(picture)

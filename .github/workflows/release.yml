@@ -54,5 +54,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-$GITHUB_SHA" canvi-linux-amd64 canvi-linux-arm64 canvi-darwin-arm64 \
-            --target "$GITHUB_SHA" --latest --title "Canvi ${GITHUB_SHA:0:8}" --notes "Built from $GITHUB_SHA."
+          tag="build-$GITHUB_SHA"
+          if state=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json targetCommitish,assets,isDraft,isPrerelease --jq '
+            if .targetCommitish == "'"$GITHUB_SHA"'" and (.isDraft or .isPrerelease | not)
+              and ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | sort)
+                == ["canvi-darwin-arm64","canvi-linux-amd64","canvi-linux-arm64"]
+            then "complete" else "incomplete" end'); then
+            if [[ "$state" != complete ]]; then
+              echo "Existing release does not match this build. Check its target and files." >&2
+              exit 1
+            fi
+            exit 0
+          fi
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          [[ "$head" == "$GITHUB_SHA" ]] || exit 0
+          gh release create "$tag" canvi-linux-amd64 canvi-linux-arm64 canvi-darwin-arm64 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Canvi ${GITHUB_SHA:0:8}" --notes "Built from $GITHUB_SHA."

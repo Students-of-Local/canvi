@@ -106,10 +106,10 @@
     index.order = [...new Set([...index.order, ...Object.keys(index.boards)])].filter(n => index.boards[n])
     base = norm(index)
     // Read concurrently, but keep keyboard and DOM order independent of network timing.
-    const sources = await Promise.all(index.order.map(name => text(name)))
-    index.order.forEach((name, i) => {
-      mount(name, sources[i] || BLANK).hash = info.files['project/' + name]?.hash
-    })
+    const sources = await Promise.all(index.order.map(async name => [name, await text(name)]))
+    for (const [name, source] of sources) {
+      mount(name, source || BLANK).hash = info.files['project/' + name]?.hash
+    }
     layout()
     open()
   }
@@ -558,7 +558,9 @@
   playBtn.onclick = () => playFrom(selBoard || index.order[0])
   document.body.classList.toggle('readonly', !canEdit)
 
-  await load()
+  // Version events must wait until initial reads have finished mounting.
+  chain = load()
+  await chain
   if (deck) { document.getElementById('add-board').textContent = 'Add slide'; playBtn.textContent = 'Present' }
   props()
   status(canEdit ? 'Saved · v' + version : 'View only · v' + version)
