@@ -200,6 +200,14 @@
     }
     version = info.version
     select(null)
+    // Keyboard traversal follows the live slide order. Leave unchanged entries in place.
+    let next = world.firstElementChild
+    for (const name of index.order) {
+      const el = boards.get(name)?.el
+      if (!el) continue
+      if (el !== next) world.insertBefore(el, next)
+      next = el.nextElementSibling
+    }
     layout()
   }
 

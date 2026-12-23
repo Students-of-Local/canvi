@@ -72,34 +72,49 @@ let page // artifact id of the plain page used across tests
 
 // ---------------------------------------------------------------- publishing
 
-await test('publishing a release skips late builds and fails closed on lookup errors', () => {
+await test('publishing a release cannot displace a newer build or overwrite an existing tag', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8')
-  const publish = workflow.split('      - name: Publish\n')[1].split('        run: |\n')[1]
-  // Exercise the actual publish step offline. No external commands can run.
-  function run(sha, head, existing = '') {
+  const step = name => workflow.split('      - name: ' + name + '\n')[1].split('        run: |\n')[1].split(/\n(?=\S| {1,8}\S)/)[0]
+  const publish = step('Publish')
+  // Run the workflow scripts offline, including their real release validation.
+  function run(sha, head, existing = '404', script = publish) {
     return spawnSync('bash', ['-eu', '-c', `
-      PATH=/nonexistent
       gh() {
         case "$1 $2" in
           "api repos/test/canvi/git/ref/heads/main") [[ -n "$HEAD_SHA" ]] || return 1; echo "$HEAD_SHA" ;;
-          "release view") [[ -n "$EXISTING" ]] || return 1; echo "$EXISTING" ;;
+          "api repos/test/canvi/releases/tags/build-$GITHUB_SHA")
+            if [[ "$EXISTING" == 404 || "$EXISTING" == 500 ]]; then echo "gh: error (HTTP $EXISTING)" >&2; return 1; fi
+            echo "$EXISTING" ;;
           "release create") echo "created $3" ;;
           *) exit 2 ;;
         esac
       }
-      ${publish}`], { encoding: 'utf8', env: { GITHUB_REPOSITORY: 'test/canvi', GITHUB_SHA: sha, HEAD_SHA: head, EXISTING: existing } })
+      ${script}`], { encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_OUTPUT: file('release-output', ''), GITHUB_REPOSITORY: 'test/canvi', GITHUB_SHA: sha, HEAD_SHA: head, EXISTING: existing } })
   }
-  const current = run('new', 'new')
+  // A runs while C finishes testing before B. B must never replace C in the queue.
+  assert.match(workflow, /concurrency:\n +group: release\n +queue: max/)
+  assert.match(workflow, /if: github.event_name == 'push' && needs.test.outputs.current == 'true'/)
+  const admitted = (sha, head) => {
+    const r = run(sha, head, '', step('Check main'))
+    assert.equal(r.status, 0, r.stderr)
+    return readFileSync(join(tmp, 'release-output'), 'utf8').trim() === 'current=true'
+  }
+  assert.deepEqual([admitted('a', 'a'), admitted('c', 'c'), admitted('b', 'c')], [true, true, false])
+  const current = run('c', 'c')
   assert.equal(current.status, 0, current.stderr)
-  assert.match(current.stdout, /created build-new/)
-  const late = run('old', 'new')
-  assert.equal(late.status, 0, late.stderr)
-  assert.doesNotMatch(late.stdout, /created/)
-  assert.notEqual(run('new', '').status, 0)
-  const retry = run('new', 'new', 'complete')
-  assert.equal(retry.status, 0, retry.stderr)
-  assert.doesNotMatch(retry.stdout, /created/)
-  assert.notEqual(run('new', 'new', 'incomplete').status, 0)
+  assert.match(current.stdout, /created build-c/)
+  const stale = run('a', 'c')
+  assert.equal(stale.status, 0, stale.stderr)
+  assert.doesNotMatch(stale.stdout, /created/)
+  assert.notEqual(run('c', '').status, 0)
+  assert.notEqual(run('c', 'c', '500').status, 0)
+  const assets = ['linux-amd64', 'linux-arm64', 'darwin-arm64'].map(n => ({ name: 'canvi-' + n, size: 42, state: 'uploaded' }))
+  const retry = changes => run('c', 'c', JSON.stringify({ target_commitish: 'c', draft: false, prerelease: false, assets, ...changes }))
+  const complete = retry({})
+  assert.equal(complete.status, 0, complete.stderr)
+  assert.doesNotMatch(complete.stdout, /created/)
+  for (const bad of [{ draft: true }, { prerelease: true }, { target_commitish: 'a' }, { assets: assets.slice(1) },
+    { assets: [{ ...assets[0], size: 0 }, ...assets.slice(1)] }]) assert.notEqual(retry(bad).status, 0)
 })
 
 await test('publish, read back, list', () => {
@@ -910,6 +925,7 @@ await test('slides: a reorder during initial reads keeps content with each slide
     await p.waitForFrame('window.reordered')
     await p.frame('window.resume()')
     await p.waitForFrame("document.getElementById('status').textContent === 'Saved · v3' && document.getElementById('play').textContent === 'Present'")
+    assert.deepEqual(await p.frame("[...document.querySelectorAll('.board .label')].map(el => el.textContent)"), ['Two', 'One'])
     assert.equal(await p.frame(`${shadow('One')}.querySelector('h1').textContent`), 'First')
     assert.equal(await p.frame(`${shadow('Two')}.querySelector('h1').textContent`), 'Updated')
     await p.frame("document.getElementById('play').click()")
