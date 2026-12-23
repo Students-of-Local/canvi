@@ -106,6 +106,11 @@ to return to the saved board. **Steps** replays placements in order. To add
 a jumper, resistor or LED, choose the tool and tap two unused holes. **Undo**
 cancels a pending lead or removes the last placement.
 
+Use **Top** for precise placement. In **3D**, drag to rotate the board and
+see where leads enter it. **Inside** reveals the contact strips. Tap the
+active view again to reset its angle. Zoom in on a selected hole and drag
+to pan. Switching views preserves the layout and the current step.
+
 Keep the optional `breadboard` array in `project/model.json` when revising a
 build. A board needs no meshes. Here is a complete example.
 

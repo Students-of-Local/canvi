@@ -124,7 +124,7 @@ function boardView($, shape) {
     svg.addEventListener(type, e => { if (drag?.id === e.pointerId) drag = null })
   }
   return {
-    dragged: event => moved && event.detail !== 0,
+    dragged: () => moved,
     update(visible, focus, id, component) {
       if (zoom && id !== selected) pan = null
       parts = visible

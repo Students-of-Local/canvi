@@ -121,7 +121,15 @@ function boardEditor($, can, save, reload, status) {
       setTool('trace')
     } else { selected = id; paint() }
   }
-  svg.onclick = e => { if (!view.dragged(e)) choose(e.target.closest('[data-hole]')?.dataset.hole) }
+  // A browser may suppress the first synthesized click after a touch drag.
+  // Commit one placement on release. Keep non-pointer clicks for assistive tech.
+  const socket = e => e.target.closest('[data-hole]')?.dataset.hole
+  let pressed
+  svg.onpointerdown = e => { if (e.isPrimary) pressed = e.button === 0 && socket(e) }
+  svg.onpointerup = e => {
+    if (e.isPrimary && e.button === 0 && pressed && pressed === socket(e) && !view.dragged()) choose(pressed)
+  }
+  svg.onclick = e => { if (e.detail === 0) choose(socket(e)) }
   svg.onkeydown = e => {
     const id = e.target.dataset.hole
     if (!id) return
