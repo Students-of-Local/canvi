@@ -148,7 +148,8 @@ function cover() {
 let shelf = { types: [], folders: [] }
 async function drawSide(current) {
   const s = await api('GET', '/a?limit=8'), q = new URLSearchParams(current ? '' : location.search), at = k => q.get(k) || ''
-  const types = Object.keys(s.kinds).filter(k => k !== 'page').sort().map(id => ({ id, title: id[0].toUpperCase() + id.slice(1) }))
+  const titles = { doc: 'Docs', sheet: 'Sheets', model: '3D Builds' }
+  const types = Object.keys(s.kinds).filter(k => k !== 'page').sort().map(id => ({ id, title: titles[id] || id[0].toUpperCase() + id.slice(1) }))
   shelf = { types, folders: Object.keys(s.folders).sort((x, y) => x.localeCompare(y)) }
   const name = $('input', { placeholder: 'Name', onkeydown: e => e.key === 'Enter' && name.nextSibling.querySelector('button')?.click() })
   const link = (href, on, text, count) => $('a', { href, className: on ? 'on' : '', onclick: nav }, $('span', { textContent: text }), count != null && $('span', { className: 'dim', textContent: count }))
@@ -180,8 +181,8 @@ function filing(a, done, label) {
       $('button', { textContent: a.archived ? 'Bring back' : 'Archive', onclick: () => put({ archived: !a.archived }) }))))
 }
 // What a person starts by hand: each type opens in its own editor, empty.
-const FOR = { doc: 'Writing', sheet: 'Tables', slides: 'A deck', whiteboard: 'Sketching', design: 'Screens' }
-const create = async (t, title = '') => go('/a/' + (fresh = (await api('POST', '/a', { title: title.trim() || 'Untitled ' + t.title.toLowerCase(), type: t.id })).artifact.id))
+const FOR = { data: 'Explore a dataset', model: 'Parts and assembly', doc: 'Writing', sheet: 'Tables', slides: 'A deck', whiteboard: 'Sketching', design: 'Screens' }
+const create = async (t, title = '') => go('/a/' + (fresh = (await api('POST', '/a', { title: title.trim() || (t.id === 'model' ? 'Untitled 3D build' : 'Untitled ' + t.id), type: t.id })).artifact.id))
 
 function nav(e) {
   e.preventDefault()
@@ -236,7 +237,7 @@ const reads = (id, view, role) => ({
     },
     info: async () => {
       const a = await api('GET', '/a/' + id)
-      return { id, title: a.title, version: a.head, role: role(), type: a.type || 'page', files: a.files || {} }
+      return { id, title: a.title, version: a.head, viewed: view().v, role: role(), type: a.type || 'page', files: a.files || {} }
     },
     write: refuse, rename: refuse, live: () => {},
   },
@@ -328,7 +329,7 @@ function gallery() {
     h1.textContent = q.get('q') ? 'Search' : q.get('archived') ? 'Archive' : q.get('folder') || (q.get('type') === 'page' ? 'Pages' : type?.title || q.get('type') || 'All')
     count.textContent = total || ''
     Object.assign(more, { hidden: n >= total, textContent: `Show more · ${n} of ${total}` })
-    Object.assign(make, { hidden: !type, textContent: 'New ' + type?.title.toLowerCase() })
+    Object.assign(make, { hidden: !type, textContent: type?.id === 'model' ? 'New 3D build' : 'New ' + type?.id })
     Object.assign(empty, { hidden: total > 0, textContent: q.get('q') ? 'Nothing found.' : q.get('archived') ? 'Nothing is archived.' : q.has('folder') ? 'Nothing in this folder.' : type ? 'Nothing of this kind yet.' : 'Nothing here yet. Start something with New, or have an agent publish: canvi publish page.html' })
   }
   async function load(anew) {
@@ -441,6 +442,17 @@ async function viewer(id) {
   })
   const unserve = serve(frame, bridge, m => {
     if (m.canvi === 'open' && /^(https?|mailto):/.test(m.url)) return (link = String(m.url).slice(0, 2000)), drawBar()
+    if (m.canvi === 'model-chat' && a.type === 'model' && canEdit()) {
+      railOpen = true; railMode = 'chat'; chatUnread = 0
+      loadChat(); drawBar(); drawRail()
+      const box = rail.querySelector('.agent-composer')
+      if (box && typeof m.machine === 'string' && m.machine.trim()) {
+        const request = 'Check this build against my equipment and materials: ' + m.machine.slice(0, 240) +
+          '. Verify the exact variant and usable dimensions from manufacturer documentation. Cite sources, record unknowns and check each part, stock and tolerance in the build guide. Ask before assuming an ambiguous model.'
+        box.value = [box.value, request].filter(Boolean).join('\n')
+      }
+      box?.focus()
+    }
     if (m.canvi === 'saved') return saved(m)
     if (m.canvi === 'picked') {
       anchor = m.text
@@ -465,9 +477,9 @@ async function viewer(id) {
     if (a.title !== was) drawSide(id) // renamed, from here or by its own page
     if (ev.type !== 'version') return drawBar()
     versions = await api('GET', `/a/${id}/v`)
-    drawBar()
-    if (view.v !== view.head) return // looking at an old version: leave it alone
+    if (view.v !== view.head) return drawBar() // looking at an old version: leave it alone
     view.head = view.v = a.head
+    drawBar()
     if (live) post({ canvi: 'event', event: ev })
     else if (!own.has(a.head)) load()
   }

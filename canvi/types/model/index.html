@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D Builds</title>
+<link rel="stylesheet" href="/_/kit.css">
+<style>
+body { height: 100dvh; display: flex; flex-direction: column; background: #0d0d0d }
+header, footer, .row { display: flex; align-items: center; gap: 6px }
+header { padding: 8px; overflow: auto; scrollbar-width: none }
+button { box-shadow: none; padding: 0 10px }
+button[aria-pressed=true], button:hover:not(:disabled) { background: #333 }
+main { flex: 1; min-height: 0; display: flex; position: relative }
+section { flex: 1; min-width: 0; position: relative; overflow: hidden }
+canvas { width: 100%; height: 100%; touch-action: none; cursor: grab }
+canvas:active { cursor: grabbing }
+aside, footer, #activity, #error, #options { background: #202020; border: 1px solid var(--line); border-radius: 14px; padding: 12px; box-shadow: 0 5px 20px #0003 }
+aside { width: 272px; margin: 8px; align-self: start; max-height: calc(100% - 16px); overflow: auto; overflow-wrap: anywhere }
+#options { position: absolute; z-index: 2; left: min(32%, 310px); top: 46px; max-width: 66%; padding: 6px }
+#options button, #list button { text-align: left; width: 100%; height: auto; padding: 7px 10px; white-space: normal }
+#list button { margin-top: 3px }
+#list details { padding: 10px 0; border-top: 1px solid var(--line) }
+#list small { color: var(--muted); float: right }
+#list textarea { height: 80px }
+#list summary { cursor: pointer; font-weight: 600 }
+#properties > * { margin-top: 8px }
+#chart { width: 100%; height: 100px; cursor: auto }
+#estimate button { margin-top: 6px }
+#list button[aria-pressed=true] { border-left: 3px solid #fc996e }
+#list button[aria-pressed=true] { background: #484542 }
+#workshop p, #list p { white-space: pre-line }
+#result, #value { display: block; padding: 10px; background: #141414; border-radius: 8px; font-variant-numeric: tabular-nums }
+#value:empty { display: none }
+#lighting { align-items: center; gap: 6px }
+#try:has(> [hidden] + [hidden]) { display: none }
+aside > * + *, label { display: block; margin-top: 10px }
+aside button, input { background: #303030 }
+aside details { margin-top: 10px }
+aside summary { cursor: pointer }
+aside button { overflow: hidden; text-overflow: ellipsis; max-width: 100% }
+aside select { width: 100% }
+footer, #empty, #activity, #error { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 96%; text-align: center }
+footer { padding: 6px; flex-wrap: wrap; justify-content: center }
+#empty { bottom: 14%; font-size: 16px; line-height: 2 }
+#activity, #error { top: 10px; bottom: auto; background: #a04720; padding: 4px 12px; overflow-wrap: anywhere }
+#error { background: #692521; padding: 10px }
+#caption { flex-basis: 100%; overflow-wrap: anywhere }
+input[type=range] { width: 120px }
+[hidden], .preview header, .preview aside, .preview section > :not(canvas) { display: none }
+@media (max-width: 700px) {
+  main { flex-direction: column }
+  aside { width: calc(100% - 16px); max-height: 36%; margin-top: 0 }
+  header { gap: 1px; padding: 6px 2px } header button { padding: 0 5px; font-size: 13px }
+}
+</style>
+<header>
+  <button data-mode="edit" aria-pressed="true">Editor</button><button data-mode="try">Try it</button><button data-mode="build">Build it</button>
+  <button id="more" aria-label="Add view" aria-expanded="false">＋</button>
+  <div id="options" hidden><button data-mode="stress">Stress test</button><div id="scenarios"></div><button id="ask" hidden>Something else…</button></div><span class="grow"></span><button id="reset">Reset</button><button id="parts">Parts</button>
+</header>
+<main>
+  <section>
+    <canvas tabindex="0" aria-label="3D view. Drag or use arrow keys to rotate. Shift and drag to pan. Scroll or use plus and minus to zoom."></canvas>
+    <div id="empty"><button id="chat">Describe a build in Chat</button><br><span class="dim">Or add STL, OBJ or 3MF files</span></div>
+    <div id="activity" role="status" hidden><span></span> <button id="follow">Follow</button></div>
+    <footer id="edit" hidden>
+      <button id="pan">Pan</button><button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button>
+      <button id="explode">Explode</button><button id="change" hidden>Change</button><select id="inputUnit" hidden aria-label="Import units"><option>mm<option>m</select><button id="add" class="go" hidden>Add files</button>
+    </footer>
+    <footer id="try" hidden>
+      <div id="lighting" class="row" hidden><button id="lamp" aria-pressed="false">Light it</button> Brightness <input id="power" aria-label="Brightness" type="range" value="65"><output id="level">65%</output></div>
+      <div id="motion" class="row" hidden><button id="animate">Play</button><input id="time" type="range" aria-label="Motion" max="1000" value="0"><button id="restart">Restart</button></div>
+    </footer>
+    <footer id="build" hidden>
+      <span id="caption"></span><button id="prev" aria-label="Previous step">‹</button><button id="play">Play</button>
+      <input type="range" id="progress" aria-label="Build progress" value="0"><button id="next" aria-label="Next step">›</button>
+    </footer>
+    <div id="error" role="alert" hidden></div>
+  </section>
+  <aside hidden>
+    <strong id="heading">Parts</strong>
+    <button id="bill">Download guide</button><button id="package">Save 3MF</button>
+    <details id="constraints" hidden><summary>My machine</summary>
+      <label>Machine and materials<input id="machine" maxlength="240"></label>
+      <button id="check">Ask in Chat</button>
+    </details>
+    <details id="workshop" hidden><summary>Machine and fit</summary></details>
+    <div id="list"></div>
+    <div id="properties"><select id="pick" aria-label="Select a part"></select>
+    <div id="dimensions"></div><button id="bundle">Part ZIP</button>
+    <div class="row"><button id="solo">Isolate</button><button id="hide">Hide</button><button id="stl">Save STL</button></div>
+    <div id="estimate" hidden><div id="fields"></div><output id="value"></output><canvas id="chart" width="440" height="200" hidden aria-label="Steady amplitude versus drive frequency"></canvas><button id="csv" hidden>Export samples</button><p class="dim" id="assumptions"></p></div>
+    <div id="load" hidden>
+      <b>Center load · simple supports</b>
+      <label>Force (N)<input id="force" type="number" min="0" value="100"></label>
+      <label>Section modulus (mm³)<input id="modulus" type="number" min="0" placeholder="Enter a known value"></label>
+      <p id="result" role="status"></p>
+      <p class="dim">Uniform straight beam, supported at both ends. The colors show peak bending stress along the span. Ignores connections, self-weight and other loads. This cannot establish safety.</p>
+    </div>
+    <label>Material<input id="material" maxlength="80"></label>
+    <label>Build step<input id="step" maxlength="160"></label>
+    <button id="save" class="go" hidden>Save changes</button>
+    </div>
+    <details><summary>View settings</summary>
+      <select id="view" aria-label="Camera"><option>Home<option>Front<option>Top<option>Right</select>
+      <label>Dimensions<select id="units"><option value="1">mm<option value="1000">m<option value="25.4">in<option value="304.8">ft</select></label>
+      <label><input id="grid" type="checkbox" checked> Floor grid</label>
+      <label><input id="colors" type="checkbox" checked> Part colors</label>
+      <label>Section <input id="section" type="range" value="100"></label>
+    </details>
+  </aside>
+</main>
+<input hidden id="files" type="file" accept=".stl,.obj,.3mf" multiple>
+<script src="mesh.js"></script>
+<script src="formats.js"></script>
+<script src="physics.js"></script>
+<script src="workshop.js"></script>
+<script src="guide.js"></script>
+<script src="person.js"></script>
+<script src="app.js"></script>
+</html>

@@ -1,6 +1,6 @@
 ---
 name: canvi
-description: Canvi is the canvas on this tailnet. Use it, and not claude.ai Artifacts or any other hosted canvas, whenever something should be shown, shared or published as a page. It publishes a page, report, dashboard, prototype, deck, document, sheet, whiteboard or design canvas with the `canvi` command, so a person can open it in a browser, comment on it and edit it. Use when asked to show, share or publish something, for an "artifact", a "canvas" or anything "in Canvi", to update something published earlier, or to read or answer comments on it.
+description: Canvi is the canvas on this tailnet. Use it, and not claude.ai Artifacts or any other hosted canvas, whenever something should be shown, shared or published as a page. It publishes a page, report, dashboard, prototype, deck, document, sheet, dataset, 3D build, whiteboard or design canvas with the `canvi` command, so a person can open it in a browser, comment on it and edit it. Use when asked to show, share or publish something, for an "artifact", a "canvas" or anything "in Canvi", to update something published earlier, or to read or answer comments on it.
 ---
 
 # Canvi
@@ -209,6 +209,8 @@ artifact of a type may hold work you have not seen: read it before you write.
 | a deck | `slides` | edit slides and present them |
 | a memo, plan, spec, notes | `doc` | type in place, add images/videos, captions and external video embeds |
 | a budget, tracker, list of records | `sheet` | edit and format cells, use formulas, fill down, import/export CSV |
+| exploring a dataset | `data` | import CSV or JSON, sort, filter, chart and export rows |
+| 3D model, assembly guide or physical concept | `model` | inspect parts, try a scene and follow a build |
 | a brainstorm, flowchart, architecture sketch | `whiteboard` | drag notes and boxes, draw arrows |
 
 ```
@@ -217,7 +219,7 @@ canvi new design --title "Onboarding"
 
 This prints the id, then the instructions for that type's format. Read them
 before writing anything: each type stores its content differently (files for
-`design`, `slides` and `doc`; documents for `sheet` and `whiteboard`).
+`design`, `slides`, `model`, `data` and `doc`; documents for `sheet` and `whiteboard`).
 `canvi ls --types` lists the types on this server.
 
 A link in a page to another site is not followed: the viewer is shown where
