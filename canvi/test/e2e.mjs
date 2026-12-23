@@ -5,7 +5,7 @@
 //   cargo build --locked --release && node test/e2e.mjs
 
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, symlinkSync, rmSync, readdirSync, cpSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, utimesSync, writeFileSync, readFileSync, existsSync, chmodSync, symlinkSync, rmSync, readdirSync, cpSync } from 'node:fs'
 import { tmpdir, hostname } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -2148,7 +2148,12 @@ await test('tailnet backup: verified copies, retention and restore beside live d
   const backup = readdirSync(join(data, 'backups')).find(name => /^canvi-.*\.tar\.gz$/.test(name))
   assert.ok(backup)
   assert.equal(readdirSync(join(data, 'backups')).filter(n => n === backup).length, 1)
-  for (let i = 0; i < 12; i++) writeFileSync(join(data, 'backups', `canvi-20000101-0000${String(i).padStart(2, '0')}.tar.gz`), 'old test archive')
+  for (let i = 0; i < 12; i++) {
+    const older = join(data, 'backups', `canvi-20000101-0000${String(i).padStart(2, '0')}.tar.gz`)
+    writeFileSync(older, 'old test archive')
+    // Recopied archives may have newer modification times than the latest backup.
+    utimesSync(older, 2100000000, 2100000000)
+  }
   run('copy', 'omarchy')
   assert.ok(readdirSync(join(data, 'backups')).filter(name => /^canvi-.*\.tar\.gz$/.test(name)).length <= 10)
   assert.match(run('list', 'omarchy'), new RegExp(backup))
