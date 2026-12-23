@@ -104,12 +104,17 @@
     deck = info.type === 'slides' // a deck is a canvas whose artboards are slides, in order
     index = { title: info.title, boards: {}, order: [], notes: {}, ...JSON.parse((await text('canvas.json')) || '{}') }
     index.order = [...new Set([...index.order, ...Object.keys(index.boards)])].filter(n => index.boards[n])
+    // Keep the source names paired with these responses even if the live order changes.
+    await mountSnapshot(info, { ...index, order: index.order.slice() })
+  }
+
+  async function mountSnapshot(info, index) {
     base = norm(index)
     // Read concurrently, but keep keyboard and DOM order independent of network timing.
-    const sources = await Promise.all(index.order.map(async name => [name, await text(name)]))
-    for (const [name, source] of sources) {
-      mount(name, source || BLANK).hash = info.files['project/' + name]?.hash
-    }
+    const sources = await Promise.all(index.order.map(name => text(name)))
+    index.order.forEach((name, i) => {
+      mount(name, sources[i] || BLANK).hash = info.files['project/' + name]?.hash
+    })
     layout()
     open()
   }

@@ -5,7 +5,7 @@
 //   go build -o canvi . && node test/e2e.mjs
 
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, symlinkSync, rmSync, readdirSync, cpSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, utimesSync, writeFileSync, readFileSync, existsSync, chmodSync, symlinkSync, rmSync, readdirSync, cpSync } from 'node:fs'
 import { tmpdir, hostname } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1014,6 +1014,7 @@ await test('every type opens empty: what a person starts from New is ready to be
     await p.waitForFrame(expr)
     assert.deepEqual(p.logs.filter(l => /EXCEPTION/.test(l)), [])
     await p.close()
+    if (type === 'sheet') canvi(['archive', id]) // the gallery checks previews with populated rows
   }
 })
 
@@ -1171,14 +1172,10 @@ await test('the shell: the sidebar filters and creates, items on screen are prev
   assert.equal(await p.eval(`keys + ':' + document.activeElement.tagName`), 'canvi:BODY')
   await p.eval(`[...document.querySelectorAll('.side .menu a')].find(a => a.textContent.startsWith('Sheet')).click()`)
   await p.waitFor(`document.querySelector('h1').textContent === 'Sheet' && document.querySelectorAll('.item').length > 0 && [...document.querySelectorAll('.item .dim')].every(s => s.textContent.startsWith('sheet'))`)
-  // Other sheets (including empty ones) can attach before the populated preview.
-  const budget = `[...document.querySelectorAll('.item')].find(el => el.textContent.includes('Trip budget'))?.querySelector('iframe.in')?.src`
-  await p.waitFor(budget)
-  p.useFrame(await p.eval(budget))
+  // The one sheet is shown as itself, without its toolbar, and cannot be written through the preview.
   await p.waitForFrame(`document.querySelectorAll('tbody tr').length > 0 && getComputedStyle(document.getElementById('bar')).display === 'none'`)
   await p.frame(`void canvi.use('db').then(db => db.collection('rows').doc('x').set({ a: 'from a preview' })).catch(e => (window.refused = e.code))`)
   await p.waitForFrame(`window.refused === 'not_writer'`)
-  p.useFrame(null)
   const picture = `getComputedStyle(document.querySelector('.cover i')).backgroundImage.includes('fresco.webp')`
   await p.eval(`document.querySelector('.tile[title=Fresco]').click()`)
   await p.waitFor(picture)
@@ -1519,7 +1516,12 @@ await test('tailnet backup: verified copies, retention and restore beside live d
   const backup = readdirSync(join(data, 'backups')).find(name => /^canvi-.*\.tar\.gz$/.test(name))
   assert.ok(backup)
   assert.equal(readdirSync(join(data, 'backups')).filter(n => n === backup).length, 1)
-  for (let i = 0; i < 12; i++) writeFileSync(join(data, 'backups', `canvi-20000101-0000${String(i).padStart(2, '0')}.tar.gz`), 'old test archive')
+  for (let i = 0; i < 12; i++) {
+    const older = join(data, 'backups', `canvi-20000101-0000${String(i).padStart(2, '0')}.tar.gz`)
+    writeFileSync(older, 'old test archive')
+    // Go retains by modification time. Give the old fixtures their actual UTC dates.
+    utimesSync(older, 946684800 + i, 946684800 + i)
+  }
   run('copy', 'omarchy')
   assert.ok(readdirSync(join(data, 'backups')).filter(name => /^canvi-.*\.tar\.gz$/.test(name)).length <= 10)
   assert.match(run('list', 'omarchy'), new RegExp(backup))
