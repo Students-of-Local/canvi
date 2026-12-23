@@ -45,6 +45,21 @@
     return { name, blob: new Blob(bytes, { type: 'model/stl' }) }
   }
 
+  // The same triangles drive the draft preview and the downloadable part.
+  window.extrude = (name, outline, z, height) => {
+    const n = outline.length, faces = []
+    const vertices = [z, z + height].flatMap(h => outline.map(([x, y]) => [x, y, h]))
+    for (let i = 1; i < n - 1; i++) faces.push([0, i+1, i], [n, n+i, n+i+1])
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n
+      faces.push([i, j, j+n], [i, j+n, i+n])
+    }
+    return {
+      v: Float64Array.from(faces.flatMap(face => face.flatMap(i => vertices[i]))),
+      file: () => new File([stl(name, vertices, faces).blob], name + '.stl'),
+    }
+  }
+
   function obj(text, name) {
     const vertices = [], faces = [], counts = [0, 0, 0]
     for (const [line] of text.matchAll(/[^\r\n]+/g)) {

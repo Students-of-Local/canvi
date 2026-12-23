@@ -13,7 +13,7 @@
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 10000)
   }
-  let steps = [], active, cache
+  let steps = [], active, cache, hand
   const guide = () => { steps = buildGuide(model, parts, seek, download) }
   $('ask').onclick = $('change').onclick = $('chat').onclick = () => {
     menu(false)
@@ -40,15 +40,20 @@
     parts.forEach((p, i) => {
       if ((edit && (hidden.has(i) || solo && selected !== i)) || (test && i !== selected) || (build && (active?.part != null ? active.part !== i : active?.assembly != null && i > active.assembly))) return
       if (build && active?.assembly === i && !progress) return
-      const lift = edit && exploded ? (i - (parts.length - 1) / 2) * camera.span / parts.length : 0
-      const fraction = build && active?.assembly === i ? progress - Math.ceil(progress) + 1 : edit ? +$('section').value / 100 : 1
-      const cut = fraction >= 1 ? Infinity : p.lo[2] + p.size[2] * fraction
-      const color = edit && p === focus ? [250, 127, 71] : edit && !panel.hidden && i === selected ? [108, 179, 247] : $('colors').checked ? p.rgb : [230, 222, 205]
-      visible.push({ v: p.v, along: p.along, index: i, lift, cut, color, beam: test && stress(p) })
+      const lift = edit && !hand && exploded ? (i - (parts.length - 1) / 2) * camera.span / parts.length : 0
+      const fraction = build && active?.assembly === i ? progress - Math.ceil(progress) + 1 : edit && !hand ? +$('section').value / 100 : 1
+      const cut = fraction >= 1 ? Infinity : p.lo[2] + (p.hi[2] - p.lo[2]) * fraction
+      const moving = hand && !hand.sketch && i === selected
+      let color = $('colors').checked ? p.rgb : [230, 222, 205]
+      if (moving) color = [67, 154, 248]
+      else if (edit && !hand && p === focus) color = [250, 127, 71]
+      else if (edit && !panel.hidden && i === selected) color = [108, 179, 247]
+      visible.push({ v: moving ? hand.preview.v : p.v, moving, along: p.along, index: i, lift, cut, color, beam: test && stress(p) })
     })
+    if (hand?.sketch && hand.preview) visible.push({ v: hand.preview.v, moving: true, lift: 0, cut: Infinity, color: [67, 154, 248] })
     if (trying) for (const p of setting) visible.push({ v: p.person ? person(p, +$('time').value / 1000, model.unit === 'm' ? 1000 : 1) : p.v, index: -1, lift: 0, cut: Infinity, color: p.rgb, offset: p.path && offset(p) })
     try {
-      pick = render(canvas, visible, camera, { cache, colors: $('colors').checked, grid: !trying && $('grid').checked, try: trying, lit: trying && lit, power: +$('power').value / 100, source: parts.find(p => p.light)?.center })
+      pick = render(canvas, visible, camera, { cache, hand, colors: $('colors').checked, grid: hand?.sketch || !trying && $('grid').checked, try: trying, lit: trying && lit, power: +$('power').value / 100, source: parts.find(p => p.light)?.center })
     } catch (e) { pick = null; status(e.message) }
   }
   function select(i) {
@@ -62,6 +67,7 @@
     $('material').value = p.material || ''
     $('step').value = p.step || ''
     $('hide').textContent = hidden.has(i) ? 'Show' : 'Hide'
+    $('manual').hidden = !can || mode !== 'edit' || hidden.has(i)
     $('solo').ariaPressed = solo
     draw()
   }
@@ -128,7 +134,7 @@
       b.ariaPressed = b.dataset.mode === mode
       b.disabled = b.dataset.mode === 'build' ? !hasGuide : !parts.length && b.dataset.mode !== 'edit'
     }
-    for (const f of document.querySelectorAll('footer')) f.hidden = f.id !== mode
+    for (const f of document.querySelectorAll('section > footer')) f.hidden = f.id !== mode
     panel.hidden = mode === 'try' || mode === 'edit'
     $('constraints').hidden = !can
     $('workshop').hidden = mode !== 'build' || !hasReport
@@ -151,6 +157,46 @@
   $('pick').onchange = e => { select(e.target.selectedIndex); if (mode === 'stress') reset(); if (mode === 'build') seek((steps.findIndex(r => r.assembly === selected) + 1) * 100) }
   $('solo').onclick = () => { solo = !solo; hidden.delete(selected); Object.assign(camera, bounds(solo ? [current()] : parts)); select(selected) }
   $('hide').onclick = () => { if (!hidden.delete(selected)) hidden.add(selected); select(selected) }
+  function closeHand() {
+    hand.close()
+    panel.hidden = hand.panelHidden
+    $('empty').hidden = !!parts.length
+    hand = null
+    document.querySelector('header').inert = $('edit').hidden = false
+    $('hand').hidden = true
+  }
+  function cancelHand() {
+    if ($('save').disabled) return
+    const button = hand.sketch ? $('sketch') : $('manual')
+    closeHand()
+    button.focus()
+    status('')
+    track()
+    art.info().then(head => load(head.version, true)).catch(e => status(e.message))
+  }
+  function beginHand(sketch) {
+    if (!can || mode !== 'edit' || hand || $('save').disabled || !sketch && (!current() || hidden.has(selected))) return
+    if (dirty) return status('Save material and build step changes before editing by hand.')
+    menu(false)
+    status('')
+    following = false
+    const panelHidden = panel.hidden
+    document.querySelector('header').inert = panel.hidden = $('edit').hidden = $('activity').hidden = $('empty').hidden = true
+    $('hand').classList.toggle('sketch', sketch)
+    $('hand').hidden = false
+    if (sketch) {
+      hand = sketchEditor(camera, draw, status, file => save([file]), cancelHand)
+      $('tools').firstElementChild.focus()
+    } else {
+      hand = handEditor(current(), draw, status, pose => save([], pose), cancelHand)
+      canvas.focus()
+    }
+    hand.panelHidden = panelHidden
+    draw()
+  }
+  $('manual').onclick = () => beginHand(false)
+  $('sketch').onclick = () => beginHand(true)
+  addEventListener('keydown', e => { if (hand && e.key === 'Escape') cancelHand() })
   $('stl').onclick = () => download(current().file, current().bytes)
   $('package').onclick = async () => {
     try { download('assembly.3mf', await export3MF(parts)) }
@@ -254,6 +300,7 @@
     draw()
   }
   function track() {
+    if (hand) return
     const text = typeof activity?.text === 'string' ? activity.text.slice(0, 140) : ''
     $('activity').hidden = !text
     focus = text && parts.find(p => p.file === activity.file)
@@ -262,6 +309,7 @@
   }
   $('follow').onclick = () => follow(!following)
   const move = (dx, dy, factor = 1, pan = false) => {
+    if (hand?.sketch) return
     adjusted = true
     if (pan) { camera.x += dx; camera.y += dy }
     else { camera.yaw += dx / 120; camera.pitch = Math.max(-1.57, Math.min(1.57, camera.pitch + dy / 120)) }
@@ -293,7 +341,7 @@
     }
     canvas.onlostpointercapture = () => { canvas.onpointermove = null }
     canvas.onpointerup = m => {
-      if (dragged || mode !== 'edit') return
+      if (dragged || mode !== 'edit' || hand) return
       const i = pick?.(m.offsetX, m.offsetY)
       if (i >= 0) { panel.hidden = false; select(i) }
     }
@@ -374,7 +422,8 @@
         check(typeof p.cad === 'string' && /^[a-z0-9][a-z0-9_. -]{0,120}\.ste?p$/i.test(p.cad))
         stepBytes = await asset(p.cad)
       }
-      meshes.push({ ...p, ...shape, stepBytes, attachments, rgb: color.slice(1).match(/../g).map(x => parseInt(x, 16)) })
+      check(p.placement === undefined || parts.includes(p), 'Use placement on assembly parts only.')
+      meshes.push({ ...p, ...placed(shape, p.placement), source: shape, stepBytes, attachments, rgb: color.slice(1).match(/../g).map(x => parseInt(x, 16)) })
     }
     return { data: { ...data, parts, setting, supplies, views, unit }, meshes }
   }
@@ -387,7 +436,7 @@
     $('modulus').value = ''
     $('empty').hidden = !!parts.length
     if (!can) $('empty').textContent = 'Waiting for the first part'
-    $('ask').hidden = $('change').hidden = $('add').hidden = $('inputUnit').hidden = !can
+    $('ask').hidden = $('change').hidden = $('add').hidden = $('sketch').hidden = $('inputUnit').hidden = !can
     $('machine').placeholder = data.machine?.name || 'Manufacturer, model, options'
     $('pick').replaceChildren(...parts.map(p => new Option(p.name)))
     $('units').value = data.unit === 'm' ? 1000 : 1
@@ -406,26 +455,31 @@
         $('revision').textContent = 'Showing v' + version
         $('revision').hidden = false
       }
-      check(!dirty, 'Changes elsewhere. Copy your edits and reload before saving.')
+      check(!dirty && !hand, 'Changes elsewhere. Copy your edits and reload before saving.')
       const manifest = await projectFile(path, 1 << 20, true)
       const next = await read(manifest ? JSON.parse(await manifest.text()) : { parts: [] }, new Map())
       if (live) {
         const head = (await art.info()).version
         if (head !== revision) return load(head, true)
       }
-      check(!dirty, 'Changes elsewhere. Copy your edits and reload before saving.')
+      check(!dirty && !hand, 'Changes elsewhere. Copy your edits and reload before saving.')
       status('')
       fresh = !manifest
       display(next, revision, remote)
     })
   }
-  function save(files) {
-    if (!can || !model || $('save').disabled) return
-    const controls = ['material', 'step', 'save', 'add', 'inputUnit']
+  function save(files, pose) {
+    if (!can || !model || $('save').disabled || hand && !pose && !hand.sketch) return
+    const controls = ['material', 'step', 'save', 'add', 'inputUnit', 'manual', 'sketch']
     for (const id of controls) $(id).disabled = true
+    if (hand) $('hand').inert = true
     queue(async () => {
       const data = structuredClone(model), uploads = new Map(), put = {}
-      const unit = $('inputUnit').value
+      if (pose) {
+        if ([...pose.moveMM, ...pose.rotateDeg].some(Boolean)) data.parts[selected].placement = pose
+        else delete data.parts[selected].placement
+      }
+      const unit = hand?.sketch ? 'mm' : $('inputUnit').value
       if (fresh && files.length) data.unit = /\.3mf$/i.test(files[0]?.name) ? 'mm' : unit
       check(files.length <= 48 && files.reduce((sum, f) => sum + f.size, 0) <= 24 * 2 ** 20, 'Choose up to 48 files totaling at most 24 MiB.')
       let total = 0
@@ -435,11 +489,24 @@
         for (const { name, blob } of meshes) {
           check((total += blob.size) <= 24 * 2 ** 20 && data.parts.length < 48, 'Use up to 48 meshes and 24 MiB of STL files.')
           const file = Array.from(crypto.getRandomValues(new Uint32Array(4)), x => x.toString(16)).join('') + '.stl'
-          data.parts.push({ name, file, unit: /\.3mf$/i.test(f.name) ? 'mm' : unit })
+          const part = { name, file, unit: /\.3mf$/i.test(f.name) ? 'mm' : unit }
+          if (hand?.sketch) {
+            part.placement = hand.preview.placement
+            if (hand.preview.axis) part.axis = hand.preview.axis
+          }
+          data.parts.push(part)
           uploads.set('project/' + file, blob)
         }
       }
-      const next = await read(data, uploads)
+      // The version-checked write changes only placement. Reuse the assembly
+      // we actually edited, without downloading all the assets again.
+      let next
+      if (pose) {
+        const placement = data.parts[selected].placement
+        const meshes = [...parts, ...setting]
+        meshes[selected] = { ...current(), ...(placement ? hand.preview : current().source), placement }
+        next = { data, meshes }
+      } else next = await read(data, uploads)
       for (const p of next.meshes) if (p.file && uploads.has('project/' + p.file)) {
         const result = await new Promise((ok, fail) => {
           const reader = new FileReader()
@@ -454,9 +521,16 @@
       const r = await art.write(put, { base: version })
       status('')
       fresh = false
+      const created = hand?.sketch
+      if (hand) closeHand()
       display(next, r.version)
+      if (created) { panel.hidden = false; select(parts.length - 1) }
+      if (pose) canvas.focus()
     })
-    work = work.finally(() => { for (const id of controls) $(id).disabled = false })
+    work = work.finally(() => {
+      for (const id of controls) $(id).disabled = false
+      $('hand').inert = false
+    })
   }
   $('add').onclick = () => $('files').click()
   $('files').onchange = e => { save([...e.target.files]); e.target.value = '' }

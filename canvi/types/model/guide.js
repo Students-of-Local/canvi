@@ -1,8 +1,15 @@
+function placementNote(p) {
+  if (!p.placement) return ''
+  const { rotateDeg, moveMM } = p.placement
+  return 'From the source file, rotate about the box center in X, Y, Z order (' + rotateDeg.join(', ') +
+    '°), then move by (' + moveMM.join(', ') + ') mm along the assembly axes.'
+}
+
 function partNotes(model, p) {
   return [p.name, 'Quantity ' + (p.qty || 1), p.material, p.note, ...checkMachine(model.machine, [p]),
     'Preview size (mm) ' + p.size.map(x => +x.toPrecision(7)).join(' × '),
     p.cad ? 'Use the STEP file for exact nominal dimensions.' : 'STL units ' + (p.unit ?? model.unit ?? 'mm'),
-    ...(model.tools || []), ...(model.before || []), ...(p.make || []), p.step, ...(model.finish || [])].filter(Boolean).join('\n')
+    ...(model.tools || []), ...(model.before || []), ...(p.make || []), p.step, placementNote(p), ...(model.finish || [])].filter(Boolean).join('\n')
 }
 
 // A guide may start before any geometry exists, or include purchased parts
@@ -56,7 +63,7 @@ function buildGuide(model, parts, seek, download) {
   }
   add('Before you start', before)
   parts.forEach((p, i) => { if (p.make?.length || p.cad || p.files?.length) add('Make ' + p.name, p.make || [], i) })
-  add('Put it together', parts.map(p => p.step || 'Add ' + p.name))
+  add('Put it together', parts.map(p => [p.step || 'Add ' + p.name, placementNote(p)].filter(Boolean).join(' ')))
   add('Finish', model.finish || [])
   $('progress').max = steps.length * 100
   $('bill').onclick = () => download('build.txt', ['Tools', ...tools, '', 'Parts and supplies', ...lines, ...report, ...text].join('\n'))

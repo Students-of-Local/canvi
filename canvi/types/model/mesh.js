@@ -52,8 +52,37 @@ function mesh(bytes, scale, axis) {
   return { v, bytes, lo, hi, size, along, length: last - first, center: hi.map((x, d) => (x + lo[d]) / 2) }
 }
 
+// Part size and beam coordinates belong to the source. Only the display
+// vertices, pivot and world bounds change with placement. Always rotate the
+// original vertices about their box center, in fixed X, Y, Z order.
+function placed(source, placement, v) {
+  if (placement === undefined) return source
+  const { moveMM, rotateDeg } = placement || {}
+  if (![moveMM, rotateDeg].every(a => Array.isArray(a) && a.length === 3 && a.every(x => Number.isFinite(x) && Math.abs(x) <= 1e9))) {
+    throw Error('Use three finite offsets in mm and three angles in degrees for each placement.')
+  }
+  const angles = rotateDeg.map(x => x % 360 * Math.PI / 180)
+  const [cx, cy, cz] = angles.map(Math.cos), [sx, sy, sz] = angles.map(Math.sin)
+  const center = source.center.map((x, i) => x + moveMM[i])
+  const lo = [Infinity, Infinity, Infinity], hi = lo.map(x => -x)
+  v ??= new Float64Array(source.v.length)
+  for (let i = 0; i < v.length; i += 3) {
+    const x = source.v[i] - source.center[0], y = source.v[i+1] - source.center[1], z = source.v[i+2] - source.center[2]
+    const y1 = y * cx - z * sx, z1 = y * sx + z * cx, x2 = x * cy + z1 * sy
+    v[i] = center[0] + x2 * cz - y1 * sz
+    v[i+1] = center[1] + x2 * sz + y1 * cz
+    v[i+2] = center[2] - x * sy + z1 * cy
+    for (let d = 0; d < 3; d++) {
+      lo[d] = Math.min(lo[d], v[i+d])
+      hi[d] = Math.max(hi[d], v[i+d])
+    }
+  }
+  if ([...lo, ...hi].some(x => !(Math.abs(x) <= 1e9))) throw Error('Keep the entire part within ±1,000,000,000 mm.')
+  return { ...source, center, lo, hi, v }
+}
+
 function bounds(parts) {
-  if (!parts.length) return { center: [0, 0, 0], span: 100, floor: -20 }
+  if (!parts.length) return { center: [0, 0, 0], span: 100, floor: 0 }
   const lo = [0, 1, 2].map(d => Math.min(...parts.map(p => p.lo[d])))
   const hi = lo.map((_, d) => Math.max(...parts.map(p => p.hi[d])))
   return { center: lo.map((x, d) => (x + hi[d]) / 2), span: Math.hypot(...lo.map((x, d) => hi[d] - x)), wide: hi[0] - lo[0] > 2 * Math.hypot(hi[1] - lo[1], hi[2] - lo[2]), floor: lo[2] }
@@ -62,7 +91,9 @@ function bounds(parts) {
 // Orthographic projection with a depth buffer. The same pass records the
 // visible part at each pixel for picking, even on machines without WebGL.
 function render(canvas, parts, camera, scene) {
-  const { yaw, pitch, zoom, x, y, center, span, floor } = camera
+  const { yaw, zoom, x, y, center, span, floor } = camera
+  // Keep the floor visible even when starting a sketch from a side view.
+  const pitch = scene.hand?.sketch ? Math.max(.55, camera.pitch) : camera.pitch
   const ratio = Math.min(2, 1680 / Math.max(canvas.clientWidth, canvas.clientHeight))
   const width = Math.max(1, Math.floor(canvas.clientWidth * ratio)), height = Math.max(1, Math.floor(canvas.clientHeight * ratio))
   if (canvas.width !== width) canvas.width = width
@@ -74,14 +105,15 @@ function render(canvas, parts, camera, scene) {
     u = (u - center[0]) * scale; v = (v - center[1]) * scale; z = (z - center[2]) * scale
     return [cx + c * u - s * v, cy - b * (s * u + c * v) - a * z, b * z - a * (s * u + c * v)]
   }
-  const cache = scene.cache
-  const key = cache && JSON.stringify([w, h, camera, scene.lit, scene.power, scene.colors])
+  const cache = scene.hand?.cache || scene.cache
+  const key = cache && JSON.stringify([w, h, camera, scene.lit, scene.power, scene.colors, scene.grid])
   // Reuse the static scene's colors and depth during a moving preview.
   // Test each moving triangle against that depth so it can pass behind a part.
   const cached = cache && cache.key === key
   if (!cached) {
     const sky = g.createLinearGradient(0, 0, 0, h)
-    const colors = scene.try ? (scene.lit ? ['#12192b', '#594433', '#1b1519'] : ['#83afce', '#ffeccf', '#bfa184']) : ['#0c0c0c', '#181715', '#101010']
+    const colors = scene.hand ? ['#0d1927', '#14283b', '#0d1927'] :
+      scene.try ? (scene.lit ? ['#12192b', '#594433', '#1b1519'] : ['#83afce', '#ffeccf', '#bfa184']) : ['#0c0c0c', '#181715', '#101010']
     colors.forEach((color, i) => sky.addColorStop(i / 2, color))
     g.fillStyle = sky
     g.fillRect(0, 0, w, h)
@@ -99,24 +131,25 @@ function render(canvas, parts, camera, scene) {
       }
       g.restore()
       const fade = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.hypot(w, h) * .54)
-      fade.addColorStop(.36, '#0c0c0c00'); fade.addColorStop(1, '#0c0c0cf5')
+      fade.addColorStop(.36, '#0c0c0c00'); fade.addColorStop(1, scene.hand ? '#0d1927ee' : '#0c0c0cf5')
       g.fillStyle = fade; g.fillRect(0, 0, w, h)
     }
   }
   const image = cached ? cache.frame : g.getImageData(0, 0, w, h), pixels = image.data
   const depth = cached ? cache.work : new Float32Array(w * h).fill(-Infinity)
-  const hit = scene.try ? null : new Uint8Array(w * h)
+  const hit = scene.try || scene.hand ? null : new Uint8Array(w * h)
   if (cached) {
     pixels.set(cache.pixels)
     depth.set(cache.depth)
   }
   const lamp = scene.lit && project(...scene.source), radius = span * scale
   let budget = 80e6
+  const dynamic = part => part.offset || part.moving
   if (!cached) {
-    for (const part of parts) if (!cache || !part.offset) paint(part)
+    for (const part of parts) if (!cache || !dynamic(part)) paint(part)
     if (cache) Object.assign(cache, { key, frame: image, work: depth, pixels: pixels.slice(), depth: depth.slice() })
   }
-  if (cache) for (const part of parts) if (part.offset) paint(part)
+  if (cache) for (const part of parts) if (dynamic(part)) paint(part)
   function paint(part) {
     const { v, index, lift, cut, color, along } = part
     const [tx, ty, tz] = part.offset || [0, 0, 0]
@@ -154,5 +187,15 @@ function render(canvas, parts, camera, scene) {
     }
   }
   g.putImageData(image, 0, 0)
+  // Invert the same orthographic transform for drawing. A ruler endpoint
+  // on a visible face uses its depth. Empty space falls on the floor.
+  scene.hand?.project(project, ratio, scale, (x, y, surface) => {
+    const u = x * ratio - cx, v = y * ratio - cy
+    const k = Math.floor(y * ratio) * w + Math.floor(x * ratio)
+    const hit = surface && x >= 0 && y >= 0 && x * ratio < w && y * ratio < h && Number.isFinite(depth[k])
+    const z = hit ? b * depth[k] - a * v : (floor - center[2]) * scale
+    const row = hit ? -b * v - a * depth[k] : (-v - a * z) / b
+    return { x: center[0] + (c * u + s * row) / scale, y: center[1] + (c * row - s * u) / scale, z: center[2] + z / scale, hit }
+  })
   return hit && ((x, y) => hit[Math.floor(y * ratio) * w + Math.floor(x * ratio)] - 1)
 }

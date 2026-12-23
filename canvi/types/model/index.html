@@ -8,6 +8,7 @@
 body { height: 100dvh; display: flex; flex-direction: column; background: #0d0d0d }
 header, footer, .row { display: flex; align-items: center; gap: 6px }
 header { padding: 8px; overflow: auto; scrollbar-width: none }
+header[inert] > :not([aria-pressed=true]) { opacity: .45 }
 button { box-shadow: none; padding: 0 10px }
 button[aria-pressed=true], button:hover:not(:disabled) { background: #333 }
 main { flex: 1; min-height: 0; display: flex; position: relative }
@@ -46,6 +47,37 @@ footer { padding: 6px; flex-wrap: wrap; justify-content: center }
 #revision { position: absolute; top: 6px; left: 6px; background: #692521; padding: 4px 8px; border-radius: 6px }
 #error { background: #692521; padding: 10px }
 #caption { flex-basis: 100%; overflow-wrap: anywhere }
+#hand { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 2px #368ce2; --x: #ff8262; --y: #8ecb6b; --z: #68b2ff }
+#hand footer, #editing { pointer-events: auto }
+#editing { position: absolute; top: 0; left: 50%; transform: translateX(-50%); max-width: 96%; padding: 0 4px 0 12px; background: #165ea9; border-radius: 0 0 10px 10px; color: white; white-space: nowrap }
+#editing strong { overflow: hidden; text-overflow: ellipsis }
+#editing button { text-decoration: underline }
+#hand footer { gap: 10px; padding: 8px 12px; width: min(700px, 96%); background: #19212b; border-color: #3b4859 }
+#axes { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 6px; align-items: center; text-align: left; width: min(400px, 100%) }
+#axes label { display: flex; align-items: center; margin: 0; gap: 4px; font-weight: 700 }
+#axes input { font-variant-numeric: tabular-nums; padding: 5px; color: white; background: #0e1722; border-radius: 6px; font-weight: 400 }
+#axes input:invalid { border-color: var(--x) }
+#axes label:nth-of-type(3n+1) { color: var(--x) }
+#axes label:nth-of-type(3n+2) { color: var(--y) }
+#axes label:nth-of-type(3n) { color: var(--z) }
+#handles { width: 100%; height: 100%; touch-action: none; user-select: none; filter: drop-shadow(0 1px 3px #0008) }
+#handles [data-axis] { pointer-events: all; cursor: grab; stroke: white; stroke-linejoin: round; stroke-width: 1.8 }
+#handles [data-axis]:hover, #handles [data-active] { stroke-width: 3 }
+#handles [data-active] { cursor: grabbing }
+#handles text { font: bold 14px var(--ui); stroke: #111; stroke-width: 3px; paint-order: stroke; text-anchor: middle; dominant-baseline: central }
+#hand:not([hidden]) ~ #error { top: 48px }
+#hand.sketch > :is(#editing, #adjust, #handles), #hand:not(.sketch) > :is(#sheet, #draft) { display: none }
+#sheet { width: 100%; height: 100%; touch-action: none; pointer-events: auto; cursor: crosshair }
+#sheet line { stroke: white; stroke-width: 2; stroke-dasharray: 5 3 }
+#sheet circle { stroke: white; fill: #277bc9; stroke-width: 2 }
+#hand #draft { flex-direction: column; width: min(460px, 96%); gap: 6px }
+#draft .row { max-width: 100%; flex-wrap: wrap; justify-content: center; gap: 4px }
+#draft button { padding: 0 8px }
+#draft [aria-pressed=true] { background: #264e77; color: #e2f2ff }
+#sizing { width: 100% }
+#draft label:not([hidden]) { display: flex; flex-direction: column; align-items: start; gap: 2px; margin: 0; color: var(--muted); font-size: 12px; max-width: 32% }
+#draft input { width: 106px; max-width: 100%; padding: 5px; font-size: 14px; color: white; background: #0e1722 }
+#readout { max-width: 95%; font-variant-numeric: tabular-nums }
 input[type=range] { width: 120px }
 [hidden], .preview header, .preview aside, .preview section > :not(canvas) { display: none }
 @media (max-width: 700px) {
@@ -66,7 +98,7 @@ input[type=range] { width: 120px }
     <div id="activity" role="status" hidden><span></span> <button id="follow">Follow</button></div>
     <footer id="edit" hidden>
       <button id="pan">Pan</button><button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button>
-      <button id="explode">Explode</button><button id="change" hidden>Change</button><select id="inputUnit" hidden aria-label="Import units"><option>mm<option>m</select><button id="add" class="go" hidden>Add files</button>
+      <button id="explode">Explode</button><button id="sketch" hidden>Draw</button><button id="change" hidden>Change</button><select id="inputUnit" hidden aria-label="Import units"><option>mm<option>m</select><button id="add" class="go" hidden>Add files</button>
     </footer>
     <footer id="try" hidden>
       <div id="lighting" class="row" hidden><button id="lamp" aria-pressed="false">Light it</button> Brightness <input id="power" aria-label="Brightness" type="range" value="65"><output id="level">65%</output></div>
@@ -76,6 +108,36 @@ input[type=range] { width: 120px }
       <span id="caption"></span><button id="prev" aria-label="Previous step">‹</button><button id="play">Play</button>
       <input type="range" id="progress" aria-label="Build progress" value="0"><button id="next" aria-label="Next step">›</button>
     </footer>
+    <div id="hand" hidden>
+      <svg id="handles" aria-hidden="true"></svg>
+      <div class="row" id="editing">Editing by hand · <strong id="partName"></strong><button id="finish">Done</button></div>
+      <footer id="adjust">
+        <div id="axes">
+          <span id="moveUnit"></span>
+          <label>X<input type="number" step="any" required aria-label="Move X"></label>
+          <label>Y<input type="number" step="any" required aria-label="Move Y"></label>
+          <label>Z<input type="number" step="any" required aria-label="Move Z"></label>
+          <span>Rotate (°)</span>
+          <label>X<input type="number" step="any" required aria-label="Rotate X"></label>
+          <label>Y<input type="number" step="any" required aria-label="Rotate Y"></label>
+          <label>Z<input type="number" step="any" required aria-label="Rotate Z"></label>
+        </div>
+        <div class="row"><button id="origin" title="Reset to the source file">Reset placement</button><button id="cancel">Cancel</button><button id="done" class="go">Done</button></div>
+      </footer>
+      <svg id="sheet" aria-hidden="true"><line/><circle r="5"/><circle r="5"/></svg>
+      <footer id="draft">
+        <div class="row" id="tools">
+          <button>Box</button><button>Cylinder</button><button>Bar</button><button>Measure</button>
+        </div>
+        <output id="readout"></output>
+        <div class="row" id="sizing">
+          <label><span></span><input type="number" step="any" required></label>
+          <label><span></span><input type="number" step="any" required></label>
+          <label><span></span><input type="number" step="any" required></label>
+        </div>
+        <div class="row"><button id="discard">Cancel</button><button id="create" class="go">Add part</button></div>
+      </footer>
+    </div>
     <div id="revision" role="status" hidden></div>
     <div id="error" role="alert" hidden></div>
   </section>
@@ -89,7 +151,7 @@ input[type=range] { width: 120px }
     <details id="workshop" hidden><summary>Machine and fit</summary></details>
     <div id="list"></div>
     <div id="properties"><select id="pick" aria-label="Select a part"></select>
-    <div id="dimensions"></div><button id="bundle">Part ZIP</button>
+    <div id="dimensions"></div><button id="manual" hidden>Edit by hand</button> <button id="bundle">Part ZIP</button>
     <div class="row"><button id="solo">Isolate</button><button id="hide">Hide</button><button id="stl">Save STL</button></div>
     <div id="estimate" hidden><div id="fields"></div><output id="value"></output><canvas id="chart" width="440" height="200" hidden aria-label="Steady amplitude versus drive frequency"></canvas><button id="csv" hidden>Export samples</button><p class="dim" id="assumptions"></p></div>
     <div id="load" hidden>
@@ -119,5 +181,7 @@ input[type=range] { width: 120px }
 <script src="workshop.js"></script>
 <script src="guide.js"></script>
 <script src="person.js"></script>
+<script src="hand.js"></script>
+<script src="sketch.js"></script>
 <script src="app.js"></script>
 </html>

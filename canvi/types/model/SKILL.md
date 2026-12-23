@@ -26,6 +26,19 @@ Publish a folder containing that directory with `canvi publish FOLDER --id ID`.
   dots, underscores and hyphens. Use unique names. Up to 48 meshes, 16 MiB
   each and 24 MiB together. Coordinates default to mm. Set `unit` to `m`
   for meters. A part can override the project unit. Downloads keep source units.
+- Select a part and choose **Edit by hand**. Drag an arrow to move it or
+  a round handle to turn it. Enter exact values in the toolbar. Drag the
+  background to orbit. Done saves a version. Cancel discards the preview.
+  Keep each part's optional `"placement":{"moveMM":[0,0,12],"rotateDeg":[0,0,90]}`
+  when revising the build. Rotate about the original bounding box center
+  around fixed X, then Y, then Z. Translate along those axes in millimeters
+  even in meter projects. The assembly, 3MF and guide use this placement.
+  Individual files, machine dimensions and beam axes stay in source coordinates.
+- Choose **Draw** to sketch on the XY floor, even in an empty build. Drag
+  opposite corners for a box, center to rim for a cylinder, or the centerline
+  for a square bar. Adjust dimensions before adding the new STL. Use
+  **Measure** to drag between visible surfaces or points on the floor.
+  The ruler estimates distance from the rendered mesh at screen resolution.
 - Give every required piece a name, material, quantity (`qty`, default 1)
   and a concrete `step` describing how to make or fit it. Include purchased
   items, fasteners, tools and consumables without meshes in `supplies`.
