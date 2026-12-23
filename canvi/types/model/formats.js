@@ -19,14 +19,16 @@
   const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
   function stl(name, vertices, faces) {
     check(faces.length && faces.length <= maxFaces)
-    // Binary STL uses single precision. A large placement offset can
-    // otherwise erase small features before the machine check sees them.
-    const lo = [Infinity, Infinity, Infinity], hi = lo.map(x => -x)
-    for (const point of vertices) point.forEach((x, d) => {
-      lo[d] = Math.min(lo[d], x)
-      hi[d] = Math.max(hi[d], x)
-    })
-    const exact = vertices.some(pt => pt.some((x, d) => Math.abs(x - Math.fround(x)) > (hi[d] - lo[d]) * 1e-7))
+    // Check each edge at its own scale. An unrelated or unused vertex
+    // must not let a small feature disappear in single-precision STL.
+    const exact = faces.some(face => face.some((index, i) => {
+      const a = vertices[index], b = vertices[face[(i + 1) % 3]]
+      check(a && b)
+      return a.some((x, d) => {
+        const delta = x - b[d]
+        return Math.abs(Math.fround(x) - Math.fround(b[d]) - delta) > Math.abs(delta) * 1e-7
+      })
+    }))
     const lines = [], data = new DataView(new ArrayBuffer(84 + faces.length * 50))
     data.setUint32(80, faces.length, true)
     faces.forEach(([i, j, k], n) => {

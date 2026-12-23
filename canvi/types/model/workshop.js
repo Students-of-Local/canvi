@@ -26,6 +26,22 @@ function validateWorkshop({ machine: m, parts = [], supplies = [], fits = [] }) 
   }
 }
 
+// PCB normals are assembly axes. Undo placement in reverse order to
+// compare with the dimensions of the original mesh on the machine bed.
+function stockNormal(p) {
+  const normal = p.pcb?.normal
+  if (!normal || !p.placement) return normal
+  const v = [...'XYZ'].map(axis => +(axis === normal))
+  for (const axis of [2, 1, 0]) {
+    const angle = (p.placement.rotateDeg[axis] % 360) * Math.PI / 180
+    const a = (axis + 1) % 3, b = (axis + 2) % 3, x = v[a], y = v[b]
+    v[a] = x * Math.cos(angle) + y * Math.sin(angle)
+    v[b] = y * Math.cos(angle) - x * Math.sin(angle)
+  }
+  const axes = v.map((x, i) => Math.abs(x) > 1e-9 ? 'XYZ'[i] : '').join('')
+  return axes.length === 1 ? axes : undefined
+}
+
 function checkMachine(machine, parts, supplies = []) {
   validateWorkshop({ machine, parts, supplies })
   const m = machine || {}, lines = []
@@ -38,11 +54,12 @@ function checkMachine(machine, parts, supplies = []) {
     const notes = [], part = index < parts.length
     if (m.volume && part) {
       if (!Array.isArray(p.size) || p.size.length !== 3 || !p.size.every(x => Number.isFinite(x) && x >= 0)) throw Error('Supply XYZ dimensions in mm.')
-      const orders = ['XYZ', 'YXZ', 'XZY', 'ZXY', 'YZX', 'ZYX'].filter(s => !p.pcb || s[2] === p.pcb.normal)
+      const normal = stockNormal(p)
+      const orders = ['XYZ', 'YXZ', 'XZY', 'ZXY', 'YZX', 'ZYX'].filter(s => !p.pcb || s[2] === normal)
       // Use the same seven significant digits for Float32 bounds and displayed dimensions.
       const size = p.size.map(x => +x.toPrecision(7))
       const fit = orders.find(order => [...order].every((axis, i) => size['XYZ'.indexOf(axis)] <= m.volume[i]))
-      const result = !orders.length ? 'fit unknown without a board normal' :
+      const result = !orders.length ? 'fit unknown without an axis-aligned board normal' :
         fit === 'XYZ' ? 'fits upright' : fit ? 'rotate to ' + fit : 'exceeds box in tested orientations'
       notes.push(size.join(' × ') + ' mm · ' + result)
     }

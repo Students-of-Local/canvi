@@ -1512,6 +1512,12 @@ await test('3D Builds: sourced machine checks, stock, repeatable tolerance trial
   await p.waitForFrame(`document.querySelector('#revision').hidden && document.querySelector('#workshop').textContent.includes('New machine')`)
   assert.equal(await run(`return $('#error').hidden`), true)
   const check = (dimensions, part) => run(`return checkMachine({name:'Shop',source:'Spec',volume:${JSON.stringify(dimensions)}},[${JSON.stringify(part)}]).join(' ')`)
+  const rotated = { name:'PCB', size:[100,80,1.6], pcb:{ ...machine.pcb, normal:'Y' },
+    placement:{ moveMM:[5,0,0], rotateDeg:[90,0,0] } }
+  assert.match(await check([110,50,100], rotated), /exceeds box/)
+  assert.match(await check([110,80,2], rotated), /fits upright/)
+  rotated.placement.rotateDeg[0] = 45
+  assert.match(await check([110,80,2], rotated), /fit unknown/)
   for (const normal of ['Y','Z', null]) {
     const board = { name: 'PCB', size: normal === 'Z' ? [100,80,1.6] : [100,1.6,80], pcb: { ...machine.pcb } }
     if (normal) board.pcb.normal = normal
@@ -1569,6 +1575,14 @@ await test('3D Builds: preserve scene units on first import and compare decimal 
       return checkMachine({name:'Shop',source:'Profile',volume:[${limit},.1,1]}, [part]).join(' ')
     })()`)
     assert.match(line, end === 10.1 ? /fits upright/ : /exceeds box/)
+  }
+  for (const extra of ['','\nf 1 3 4']) {
+    // A distant vertex, referenced or not, must not mask the small edge.
+    const obj = 'v 100000000 0 0\nv 100000010 0 0\nv 100000000 1 0\nv 0 0 0\nf 1 2 3' + extra
+    assert.equal(await p.frame(`importMesh(new File([${JSON.stringify(obj)}], 'detail.obj')).then(async ([p]) => {
+      const {v} = mesh(await p.blob.arrayBuffer(), 1)
+      return v[3] - v[0]
+    })`), 10)
   }
   const displaced = 'v 100000000 0 0\nv 100000010 0 0\nv 100000000 1 0\nf 1 2 3'
   assert.equal(await p.frame(`importMesh(new File([${JSON.stringify(displaced)}], 'large.obj')).then(async ([p]) => mesh(await p.blob.arrayBuffer(), 1).size[0])`), 10)
@@ -1789,10 +1803,14 @@ await test('the shell: the sidebar filters and creates, items on screen are prev
   assert.equal(await p.eval(`keys + ':' + document.activeElement.tagName`), 'canvi:BODY')
   await p.eval(`[...document.querySelectorAll('.side .menu a')].find(a => a.textContent.startsWith('Sheet')).click()`)
   await p.waitFor(`document.querySelector('h1').textContent === 'Sheets' && document.querySelectorAll('.item').length > 0 && [...document.querySelectorAll('.item .dim')].every(s => s.textContent.startsWith('sheet'))`)
-  // The one sheet is shown as itself, without its toolbar, and cannot be written through the preview.
+  // Other sheets (including empty ones) can attach before the populated preview.
+  const budget = `[...document.querySelectorAll('.item')].find(el => el.textContent.includes('Trip budget'))?.querySelector('iframe.in')?.src`
+  await p.waitFor(budget)
+  p.useFrame(await p.eval(budget))
   await p.waitForFrame(`document.querySelectorAll('tbody tr').length > 0 && getComputedStyle(document.getElementById('bar')).display === 'none'`)
   await p.frame(`void canvi.use('db').then(db => db.collection('rows').doc('x').set({ a: 'from a preview' })).catch(e => (window.refused = e.code))`)
   await p.waitForFrame(`window.refused === 'not_writer'`)
+  p.useFrame(null)
   const picture = `getComputedStyle(document.querySelector('.cover i')).backgroundImage.includes('fresco.webp')`
   await p.eval(`document.querySelector('.tile[title=Fresco]').click()`)
   await p.waitFor(picture)
@@ -2411,8 +2429,16 @@ await test('Do: create a blank procedure and retain local measurements across ag
   await publish(1, await p.frame('JSON.stringify(examples[2])'))
   await p.waitForFrame(`!$('incoming').hidden && !$('published').hidden`)
   assert.equal(await p.frame(`JSON.parse($('source').value).stages[0].materials[0].quantity`), 2.5)
+  const mine = await p.frame('custom')
+  await p.frame(`$('preset').selectedIndex = 0; choose()`)
+  await p.waitForFrame(`result?.plan.title === examples[0].title`)
+  await p.frame(`$('code').click(); $('undo').click()`)
+  assert.equal(await p.frame('custom'), mine)
   await p.frame(`$('published').click()`)
   await p.waitForFrame(`result?.trials.length === 3`)
+  await p.frame(`$('code').click(); $('source').value = '{'; $('source').dispatchEvent(new Event('input')); $('undo').click()`)
+  await p.waitForFrame(`result?.trials.length === 3`)
+  assert.equal(await p.frame('custom'), mine)
   await p.frame(`$('preset').selectedIndex = examples.length; choose()`)
   await p.waitForFrame(`result?.guide.list[0]?.amount === 2.5`)
   await publish(2, ' '.repeat(65537))
