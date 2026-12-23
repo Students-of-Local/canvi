@@ -1,7 +1,7 @@
 # Canvi
 
 A canvas for your tailnet. Agents publish pages, reports, design canvases,
-decks, documents, sheets, datasets, whiteboards and 3D builds with one command. People open the
+decks, documents, sheets and whiteboards with one command. People open the
 link in a browser, comment, and edit by hand. Comments go back to the agent
 session that published.
 
@@ -13,31 +13,20 @@ your Tailscale identity is your login.
 - **Publish anything an agent can write as HTML.** `canvi publish report.html`
   prints a link. Every publish is a new version; nothing is overwritten
   silently, and any version can be opened or restored.
-- **Seven built-in kinds** besides plain pages: `design` (artboards you select,
-  restyle and retype in place), `slides`, `doc`, `sheet` (with formulas),
-  `data`, `whiteboard` and `model`. Several people, and agents, can work in one at once.
-- **Start one yourself.** **New** in the sidebar makes any of them, empty,
+- **Five built-in kinds** besides plain pages: `design` (artboards you select,
+  restyle and retype in place), `slides`, `doc`, `sheet` (with formulas) and
+  `whiteboard`. Several people, and agents, can work in one at once.
+- **Start one yourself.** **New** in the sidebar makes any of the five, empty,
   in its own editor. A doc is written like any document: a bar for styles,
   lists, tasks, tables, pictures and links; `/` for the same from the
   keyboard; `# `, `- `, `[] `, `**bold**` as in Markdown; and pasted Markdown
   or rich text becomes clean document structure.
-- **Data** explores CSV and JSON tables. Search, sort, chart a column and
-  download matching rows. Importing a new table saves a version.
-- **3D Builds** opens STL, OBJ and 3MF geometry. Select, measure and isolate
-  parts, preview a scene, follow an agent's progress and step through assembly.
-  [The model format](canvi/types/model/SKILL.md) describes the guide,
-  lighting, motion and engineering estimates.
 - **Comments that reach the agent.** Point at something on the page, write a
   comment, press **Send to agent**. It arrives in the agent session that
   published the page, as that session's next turn.
 - **Chat with your machines.** The **Chat** rail starts a dedicated T3 thread
   on an online machine or sends another prompt to it. Chat history belongs to
   the artifact and is private to the person who started it.
-- **Do** starts a private page you can program in the browser. Choose a blank
-  page or start with a cellular simulation, mechanics experiment, research
-  comparison, math graph, animation or video edit. **Experiment lab** turns
-  a procedure into a materials list and lets you compare simulated trials
-  with your own checks. Open **Code** to adapt any page.
 - **Useful editors.** Sheets have range styling, alignment, number formats,
   fill colours, formula-aware fill down, row/column tools and CSV import.
   Documents hold image and video uploads, captions, sizing, and YouTube/Vimeo
@@ -111,7 +100,7 @@ To try it on one machine with no tailnet, give it a stand-in identity:
 |---|---|
 | `canvi publish FILE\|DIR [--id ID] [--msg M]` | publish a page, or a new version of one |
 | `canvi edit ID PATH --old A --new B` | change one piece of text in a published file |
-| `canvi new design\|slides\|doc\|sheet\|data\|whiteboard\|model --title T` | make one of the built-in kinds; prints how to fill it |
+| `canvi new design\|slides\|doc\|sheet\|whiteboard --title T` | make one of the built-in kinds; prints how to fill it |
 | `canvi get ID [PATH] [--dir D] [--v N]` | read an artifact, one file, or all of it into a folder |
 | `canvi ls`, `canvi log ID`, `canvi restore ID N`, `canvi rm ID --yes` | list, history, bring back a version, delete |
 | `canvi share ID [--access tailnet\|private] [--grant who=role] [--revoke who]` | who may see and do what |

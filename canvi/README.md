@@ -22,60 +22,11 @@ Nine things, and everything else is made of them:
 | **Token** | a signed, expiring address under which one version's files are served |
 | **Sub** | which agent session last published, so comments know where to go |
 
-Seven types ship with it. Each is a page of its own, using the same API as any
+Five types ship with it. Each is a page of its own, using the same API as any
 published page: `design` (artboards, edited in place), `slides` (the design
 editor with a `base` file and its own instructions, nothing else), `doc` (one
 HTML fragment, written in place in a rich-text editor), `sheet` and `whiteboard` (rows and shapes kept
-as Docs, so several people edit at once), `data` (a versioned table) and
-`model` (a versioned assembly, guide and scene). The last two store files
-under `project/`. See [Data](types/data/SKILL.md) and
-[3D Builds](types/model/SKILL.md) for limits and examples.
-
-**New > Do** starts an ordinary page in Pages. Its editors can open **Code**,
-change index.html and press **Save and run**. This makes a new version and
-keeps other files and existing capabilities. The shell only shows the source
-as text. The page runs inside the existing sandbox. New starters request no
-capabilities. Anyone with edit access can publish scripts for other viewers.
-
-**Do > Experiment lab** puts the current measurement or graph in the center.
-Choose an example or **Blank procedure** from the top left. Use **Edit plan**
-to change inputs, then **Run** to recalculate. **Steps** opens the guide.
-**Details** shows the calculation, assumptions and checks. The **…** menu
-opens or saves a plan, edits JSON and downloads the materials list or CSV.
-Save your plan before leaving the page. If an agent publishes
-`procedure.json` beside the page, **Open published plan** loads that version.
-Return to **My plan** to recover the local draft before editing the new plan.
-
-Each step can include supplies, shared equipment and separate solutions. A solid
-needs the molar mass of the specified form in g/mol and purity in percent. A
-dilution needs the stock concentration in mM. Both use a target in mM and a
-final solution volume in mL. Physical copies multiply one preparation's quantities.
-Parameter sweeps leave those quantities alone. The guide reports the calculated
-amount, the nearest instrument setting if specified, and the corresponding
-nominal concentration. Bounds only vary amount and final volume by the given
-absolute errors. Verify the form, sources, method and equipment independently.
-
-The optional model integrates coupled first-order equations with fixed-step
-RK4. Each step gets N intervals and a second run at 2N. The plot and CSV use
-the finer run. The largest refinement ratio compares the absolute difference
-at matching times to `atol + rtol * max(abs(fine), abs(coarse))`. A ratio above
-one or a failed sample check flags a trial. The CSV repeats each stage boundary
-with the same state and the new stage number. Controls reset to their baseline
-at each boundary. Units are labels. Stiff systems, short events and rapid
-oscillations can fool both grids. Check independent predictions or measurements
-before interpreting the results. Use a blank Do page for a different solver.
-
-Cellular lab saves a JSON experiment locally and recomputes saved trials on
-import. Mechanics exports time samples. Stability lab compares four tipping
-directions, checks a separate horizontal push for sliding and exports the
-inputs and restoring moments for each trial. Math lab uses numerical estimates for
-smooth functions. The media starters record a canvas in real time, without
-sound. Recording requires a browser with canvas capture and MediaRecorder.
-Clip input, edits and experiment results stay in that browser session unless
-downloaded. The Code button saves source. In Research, publishing a new
-evidence.json alone offers to replace the references while keeping your
-current observations. Save a notebook before changing versions, editing
-the source or leaving the page.
+as Docs, so several people edit at once).
 
 There is one HTTP API. The command line, the web page and the code inside a
 published page all use it and nothing else. Comments are docs in a
@@ -99,7 +50,7 @@ shows. The gallery asks for fifty.
     site.go     read-only static document/sheet sites and ordinary page bundles
     export.go   safe bundle extraction and non-forced GitHub Pages publishing
     backup.go   fleet backup command, with its script embedded in the binary
-    types/      built-in types: design, slides, doc, sheet, data, whiteboard, model
+    types/      built-in types: design, slides, doc, sheet, whiteboard
     skills/     how an agent uses it, and how one sets it up (`canvi skill`,
                 `canvi skill deploy`)
     test/       end-to-end tests
