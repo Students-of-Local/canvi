@@ -65,6 +65,37 @@ result. The Mechanics starter's script with id `physics` defines
 It returns samples and an independent period check. Review any script before
 running it outside the sandbox.
 
+For Experiment lab, start from a saved procedure JSON. Preserve `title`,
+`assumptions`, `copies` and ordered `stages` with a `name` and `instruction`.
+Each stage can have `materials`. Give an `item` a name, quantity, unit and
+optional `shared: true`. For a `solute` or `stock`, supply name, solvent,
+`target_mM` and `final_mL`. A solute also needs `molar_g_mol` and `purity_pct`.
+A stock needs `stock_mM`. Cite the actual form or equipment in `source`.
+Use mg for a solid and mL for a stock aliquot in `increment` and `amountError`.
+Pair an absolute amount error with `volumeError_mL`. Request missing data.
+Check instrument settings against the calculated amounts and final volumes.
+
+With a model, give each stage a duration in `model.timeUnit` and optional
+`set` overrides. Define states with start, unit, rate and atol. Rates use
+time `t`, state names and parameter names. Sweep one parameter over distinct
+values. Each trial starts fresh. Check bounds on named expressions. Use up
+to 24 stages, 16 states, 12 trials and 4096 intervals per stage within the
+48,000 total intervals across all stages and trials. Multiply the total
+interval count by the number of states plus checks. Keep that product at
+or below 240,000.
+The JSON must fit in 64 KiB. Publish `procedure.json` alongside the existing
+Experiment lab page. Keep the other files. A person can open the update
+without reloading the page.
+
+From the Canvi source directory containing `web/`, run the same calculation
+on a local plan with Node. Inspect each trial's first failed bound and largest
+refinement ratio, then compare against an independent result. Small differences
+alone cannot validate a model or its units.
+
+```sh
+node -e "require('./web/do/simulate.js')(require('node:fs').readFileSync('procedure.json','utf8')).then(({guide,trials}) => console.log(guide.lines.join('\n'), trials.map(({value,error,failure}) => ({value,error,failure}))))"
+```
+
 Stability lab has a pure `stability({width, depth, height, mass, rise, x, y,
 push, friction})` function. Use mm, kg and a static friction coefficient.
 Supply the actual rectangular contact footprint. Give the center height as

@@ -146,27 +146,10 @@ textarea { min-height: 74px; resize: vertical }
     const token = ++revision
     $('replace').hidden = true
     try {
-      const r = await fetch('evidence.json')
-      if (r.status === 404) return
-      if (!r.ok || +r.headers.get('Content-Length') > limit) throw Error('Check evidence.json and its size.')
-      const reader = r.body.getReader(), chunks = []
-      let size = 0
-      while (true) {
-        const { value, done } = await reader.read()
-        if (done) break
-        if ((size += value.length) > limit) {
-          await reader.cancel()
-          throw Error('Use evidence up to 1 MiB.')
-        }
-        chunks.push(value)
-      }
-      await load(new Blob(chunks), true, token)
+      const file = await attachment('evidence.json', limit)
+      if (file) await load(file, true, token)
     } catch (e) { if (token === revision) error(e) }
   }
-  if (!preview) {
-    addEventListener('message', e => { if (e.source === parent && e.data?.canvi === 'files-changed') refresh() })
-    if (parent !== window) parent.postMessage({ canvi: 'watch-files' }, '*')
-    refresh()
-  }
+  if (!preview) watchFiles(refresh)
 }
 </script>

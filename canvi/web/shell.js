@@ -394,6 +394,7 @@ function backups() {
 function startDo(title) {
   const choices = [
     ['blank', 'Blank page', 'Write HTML, CSS and JavaScript'],
+    ['experiment', 'Experiment lab', 'Plan materials, model change and check trials'],
     ['cells', 'Cellular lab', 'Plan a simulation and compare runs'],
     ['mechanics', 'Mechanics', 'Test a physical model against a prediction'],
     ['stability', 'Stability lab', 'Tilt an object and compare tipping with sliding'],
@@ -407,9 +408,10 @@ function startDo(title) {
   const dlg = $('dialog', { className: 'dialog starters', onclose: () => dlg.remove(), oncancel: e => busy && e.preventDefault() })
   const cancel = $('button', { textContent: 'Cancel', onclick: () => dlg.close() })
   const part = async key => {
-    const r = await fetch('/_/do/' + key + '.txt')
+    const script = key.endsWith('.js')
+    const r = await fetch('/_/do/' + key + (script ? '' : '.txt'))
     if (!r.ok) throw new Error('Could not load the starter. Try again.')
-    return r.text()
+    return script ? '<script>\n' + await r.text() + '\n</script>' : r.text()
   }
   async function start(key, name, button) {
     if (busy) return
@@ -418,7 +420,9 @@ function startDo(title) {
     note.textContent = 'Opening…'
     let creating = false
     try {
-      const sections = key === 'blank' ? [key] : ['head', ...(['video', 'animation'].includes(key) ? ['record'] : []), key]
+      const helpers = { video: ['record'], animation: ['record'], math: ['equations.js'],
+        research: ['attachment.js'], experiment: ['attachment.js', 'equations.js', 'procedure.js', 'simulate.js'] }
+      const sections = key === 'blank' ? [key] : ['head', ...(helpers[key] || []), key]
       const html = (await Promise.all(sections.map(part))).join('\n')
       creating = !id
       id ??= (await api('POST', '/a', { title: title.trim() || name })).artifact.id

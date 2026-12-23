@@ -1592,6 +1592,207 @@ await test('Do: repeat a seeded simulation, compare trials and verify numerical 
   await physics.close()
 })
 
+await test('Do: measured procedures, stock dilution, rounding and physical copies', async () => {
+  const p = await startDo('experiment')
+  await p.waitForFrame(`typeof result !== 'undefined' && result?.guide.list.length === 3`)
+  const { default: simulate } = await import('../web/do/simulate.js')
+  const [solid, dilution, reaction] = await p.frame('examples')
+  const solve = plan => simulate(JSON.stringify(plan))
+  const salt = solid.stages[1].materials[0], stock = dilution.stages[1].materials[0]
+  const { guide } = await solve(solid), part = guide.list[2]
+  assert.equal(part.required, 1461.075)
+  assert.equal(part.amount, 1461.1)
+  assert.ok(Math.abs(part.achieved - 1461.1 / 58.443 / .25) < 1e-10)
+  assert.ok(Math.abs(part.bounds[0] - 1460.9 / 58.443 / .25015) < 1e-10)
+  assert.ok(Math.abs(part.bounds[1] - 1461.3 / 58.443 / .24985) < 1e-10)
+  assert.deepEqual(await p.frame('result.guide'), guide)
+  const dir = join(tmp, 'measurements')
+  mkdirSync(dir); await p.downloads(dir)
+  await p.frame(`$('list').click()`)
+  await until('materials text', async () => existsSync(join(dir, 'materials.txt')))
+  assert.equal(readFileSync(join(dir, 'materials.txt'), 'utf8'), guide.lines.join('\n'))
+  assert.match(guide.lines.join('\n'), /1461\.075 mg per copy.*1461\.1 mg/)
+  const measured = (await solve(dilution)).guide.list[2]
+  assert.deepEqual([measured.amount, measured.units, measured.achieved], [20, 'mL', 20])
+  assert.ok(measured.bounds[0] < 20 && measured.bounds[1] > 20)
+  Object.assign(stock, { stock_mM: 200, target_mM: 29, final_mL: 1 })
+  assert.equal((await solve(dilution)).guide.list[2].amount, .15)
+  stock.stock_mM = 25
+  await assert.rejects(solve(dilution), /at least the target/)
+  solid.copies = 3
+  salt.purity_pct = 99
+  const batch = (await solve(solid)).guide.list
+  assert.deepEqual(batch.map(part => part.total), [1, 3, 1475.8 * 3])
+  assert.ok(Math.abs(batch[2].required - 1461.075 / .99) < 1e-10)
+  reaction.copies = 3
+  reaction.stages[0].materials = [salt]
+  const before = await solve(reaction)
+  assert.equal(before.guide.list[0].total, batch[2].total)
+  reaction.model.sweep.values.push(1.5, 2)
+  assert.deepEqual((await solve(reaction)).guide, before.guide)
+  for (const invalid of [{ molar_g_mol: null }, { purity_pct: 0 }, { purity_pct: 101 }, { increment: 4000 },
+    { amountError: -1 }, { volumeError_mL: 250 }, { amountError: undefined }, { final_L: .25 }, { target_mM: '100' }]) {
+    solid.stages[1].materials = [{ ...salt, ...invalid }]
+    await assert.rejects(solve(solid))
+  }
+
+  await p.frame(`const compound = document.querySelector('#inputs details:nth-of-type(2) fieldset [data-key=name]')
+    compound.value = 'Another form'; compound.dispatchEvent(new Event('input'))`)
+  assert.deepEqual(await p.frame(`[...compound.closest('fieldset').querySelectorAll('[data-key=molar_g_mol],[data-key=purity_pct],[data-key=source]')].map(n => n.value)`), ['', '', ''])
+  await p.frame(`$('run').click()`)
+  await p.waitForFrame(`$('state').textContent.includes('molar mass')`)
+  assert.ok(await p.frame(`!result && !$('guide').children.length && $('save').disabled && $('list').disabled`))
+  await p.frame(`for (const [key, value] of [['molar_g_mol', 100], ['purity_pct', 80], ['copies', 4]]) {
+    const el = document.querySelector('[data-key=' + key + ']')
+    el.value = value; el.dispatchEvent(new Event('input'))
+  }
+  $('run').click()`)
+  await p.waitForFrame(`result?.guide.list[2].total === 12500`)
+  assert.match(await p.frame(`$('guide').textContent`), /Weigh 3125 mg per copy/)
+  await p.frame(`$('preset').selectedIndex = 1; choose()`)
+  await p.waitForFrame(`$('guide').textContent.includes('Measure 20 mL')`)
+  await p.frame(`$('preset').selectedIndex = examples.length; choose()`)
+  await p.waitForFrame(`result?.guide.list[2].total === 12500`)
+  await p.resize(390, 844)
+  await p.waitForFrame(`innerWidth <= 390 && document.documentElement.scrollWidth <= innerWidth`)
+  await p.close()
+})
+
+await test('Do: create a blank procedure and retain local measurements across agent publications', async () => {
+  const p = await startDo('experiment')
+  await p.waitForFrame(`typeof result !== 'undefined' && !!result`)
+  const id = await p.eval(`location.pathname.split('/').pop()`)
+  const publish = async (base, text) => assert.ok((await http('POST', '/api/a/' + id + '/v?base=' + base,
+    { body: JSON.stringify({ files: { 'procedure.json': text } }) })).ok)
+  await p.frame(`$('preset').selectedIndex = examples.length + 1; choose()
+    const add = name => [...$('inputs').querySelectorAll('button')].find(b => b.textContent === '+ ' + name).click()
+    const edit = (key, value, root = $('inputs')) => {
+      const box = root.querySelector('[data-key=' + key + ']')
+      box.value = value; box.dispatchEvent(new Event('input'))
+    }
+    edit('title', 'Ramp measurements'); edit('assumptions', 'One track per run.')
+    edit('instruction', 'Record travel time.'); edit('name', 'Measure')
+    add('Item'); edit('name', 'Track', document.querySelector('fieldset')); edit('quantity', 1.5); edit('unit', 'm')
+    $('run').click()`)
+  await p.waitForFrame(`result?.guide.list[0]?.amount === 1.5`)
+  await p.frame(`edit('quantity', 2.5)`)
+  await publish(1, await p.frame('JSON.stringify(examples[2])'))
+  await p.waitForFrame(`!$('incoming').hidden && !$('published').hidden`)
+  assert.equal(await p.frame(`JSON.parse($('source').value).stages[0].materials[0].quantity`), 2.5)
+  await p.frame(`$('published').click()`)
+  await p.waitForFrame(`result?.trials.length === 3`)
+  await p.frame(`$('preset').selectedIndex = examples.length; choose()`)
+  await p.waitForFrame(`result?.guide.list[0]?.amount === 2.5`)
+  await publish(2, ' '.repeat(65537))
+  await p.waitForFrame(`!$('incoming').hidden && $('published').hidden`)
+  assert.equal(await p.frame('result.plan.title'), 'Ramp measurements')
+  await p.close()
+})
+
+await test('Do: compare numerical experiments with exact trajectories and catch failed checks', async () => {
+  const p = await startDo('experiment')
+  await p.waitForFrame(`typeof examples !== 'undefined' && !!result`)
+  const { default: simulate } = await import('../web/do/simulate.js')
+  const solve = plan => simulate(JSON.stringify(plan))
+  const [, , reaction, spring, tank] = await p.frame('examples')
+  const { trials } = await solve(reaction)
+  assert.equal(trials.length, 3)
+  for (const { value: k, samples, error, failure } of trials) {
+    const exact = (initial, reverse, t) => {
+      const equilibrium = k / (k + reverse)
+      return equilibrium + (initial - equilibrium) * Math.exp(-(k + reverse) * t)
+    }
+    assert.ok(error.ratio < 1 && !failure)
+    for (const { stage, t, y: [b, a] } of samples) {
+      const expected = stage ? exact(exact(0, .15, 6), .6, t - 6) : exact(0, .15, t)
+      assert.ok(Math.abs(b - expected) < 1e-8 && Math.abs(a + b - 1) < 1e-12)
+    }
+  }
+  const motion = await solve(spring)
+  assert.ok(motion.trials.every(trial => trial.error.ratio < 1 && !trial.failure))
+  for (const { t, y: [x, v] } of motion.trials[0].samples) {
+    assert.ok(Math.abs(x - Math.cos(2 * t)) < 1e-8 && Math.abs(v + 2 * Math.sin(2 * t)) < 1e-8)
+  }
+  spring.model.steps = 640
+  const { error } = (await solve(spring)).trials[0]
+  assert.ok(error.ratio > 1 && error.key === 'v' && error.stage === 0 && error.t > 9)
+  const level = await solve(tank)
+  assert.deepEqual(level.trials.map(t => !!t.failure), [false, false, true])
+  assert.ok(level.trials[2].failure.actual > 25)
+  await p.frame(`$('preset').selectedIndex = 4; choose()`)
+  await p.waitForFrame(`$('state').textContent.includes('1 flagged')`)
+  assert.match(await p.frame(`$('trials').textContent`), /Outside bounds · Within tank capacity.*Fill/)
+  await p.close()
+})
+
+await test('Do: new staged experiment, invalid drafts, stop, reopen and export', async () => {
+  const { default: simulate } = await import('../web/do/simulate.js')
+  const plan = {
+    title: 'Travel <img src=x>', assumptions: 'Constant acceleration of 1 m/s² with a speed offset.', copies: 1,
+    stages: [{ name: 'Boost', instruction: 'Use the higher offset.', duration: .37, set: { p: 3 } },
+      { name: 'Cruise', instruction: 'Return to the baseline.', duration: 1.13 }],
+    model: { steps: 17, timeUnit: 's', rtol: 1e-6, states: { z: { start: 1, rate: 'p+t', unit: 'm', atol: 1e-9 } },
+      parameters: { p: { value: 1, unit: 'm/s' } }, checks: [{ name: 'Distance limit', expr: 'z', max: 3 }] }
+  }
+  const solve = m => simulate(JSON.stringify({ ...plan, model: { ...plan.model, ...m } }))
+  const expected = (await solve()).trials[0]
+  assert.equal(expected.samples.length, 70)
+  assert.deepEqual(expected.samples[34].y, expected.samples[35].y)
+  assert.equal(expected.samples[35].t, .37)
+  for (const { t, y } of expected.samples) {
+    assert.ok(Math.abs(y[0] - (1 + t + .5*t*t + 2*Math.min(.37, t))) < 1e-12)
+  }
+  assert.equal(expected.failure.stage, 1)
+  assert.ok(expected.failure.actual > 3 && expected.error.ratio < 1)
+  for (const rate of ['unknown', 'globalThis.alert()', 'sqrt(-1)', '1/(1/0)', '1e999', 't'.repeat(257)]) {
+    await assert.rejects(solve({ states: { z: { ...plan.model.states.z, rate } } }))
+  }
+  await assert.rejects(solve({ sweep: { key: 'p', values: [0, 1] } }), /cannot override/)
+  await assert.rejects(solve({ checks: [{ name: 'Missing limits', expr: 'z' }] }), /valid bounds/)
+  await assert.rejects(solve({ parameters: { t: { value: 1, unit: 's' } } }), /unique/)
+  await assert.rejects(simulate(JSON.stringify({ ...plan, stages: [{ ...plan.stages[0], duration: 0 }] })), /durations/)
+  await assert.rejects(simulate('π'.repeat(32769)), /64 KiB/)
+  const many = { ...plan.model, parameters: { ...plan.model.parameters, q: { value: 1, unit: 'm' } },
+    sweep: { key: 'q', values: [1, 2, 3, 4, 5, 6] }, steps: 4000 }
+  assert.equal((await solve(many)).trials.length, 6)
+  await assert.rejects(solve({ ...many, steps: 4001 }), /Too much work/)
+  await assert.rejects(solve({ ...many, checks: Array(5).fill(plan.model.checks[0]) }), /Too much work/)
+  const p = await startDo('experiment')
+  await p.waitForFrame(`typeof result !== 'undefined' && !!result`)
+  const dir = join(tmp, 'experiments')
+  mkdirSync(dir); await p.downloads(dir)
+  const submit = json => p.frame(`$('source').value = ${JSON.stringify(json)}
+    $('source').dispatchEvent(new Event('input')); $('apply').click()`)
+  await submit(JSON.stringify({ ...plan, model: { ...many, steps: 4001 } }))
+  await p.waitForFrame(`$('state').textContent.includes('Too much work') && $('csv').disabled && !result`)
+  await submit(JSON.stringify(plan))
+  await p.waitForFrame(`result?.trials.length === 1`)
+  assert.deepEqual(await p.frame('result.trials[0]'), expected)
+  assert.ok(await p.frame(`!$('guide').querySelector('img') && $('guide').textContent.includes('<img src=x>')`))
+  await p.frame(`$('save').click()`)
+  await until('procedure JSON', async () => existsSync(join(dir, 'procedure.json')))
+  const saved = readFileSync(join(dir, 'procedure.json'), 'utf8')
+  assert.deepEqual(JSON.parse(saved), plan)
+  await p.frame(`$('csv').click()`)
+  await until('experiment CSV', async () => existsSync(join(dir, 'trajectories.csv')))
+  const rows = readFileSync(join(dir, 'trajectories.csv'), 'utf8').split('\n')
+  assert.equal(rows.shift(), 'trial,step,time,z')
+  assert.deepEqual(rows, expected.samples.map(({ stage, t, y }) => [1, stage + 1, t, ...y].join(',')))
+  await submit('{')
+  await p.waitForFrame(`$('state').textContent.includes('Unresolved')`)
+  assert.ok(await p.frame(`!result && $('save').disabled && $('csv').disabled && $('list').disabled && $('results').hidden`))
+  await p.frame(`draft(${JSON.stringify(JSON.stringify({...plan, model: many}))}); window.pending = run(); $('stop').click()`)
+  await p.frame(`pending.then(() => true)`)
+  assert.ok(await p.frame(`!result && $('csv').disabled && $('state').textContent.includes('Stopped')`))
+  await p.frame(`const files = new DataTransfer(); files.items.add(new File([${JSON.stringify(saved)}], 'saved.json'))
+    $('file').files = files.files; $('file').dispatchEvent(new Event('change'))`)
+  await p.waitForFrame(`!!result?.trials.length`)
+  assert.deepEqual(await p.frame('result.trials[0]'), expected)
+  await p.resize(390, 844)
+  await p.waitForFrame(`innerWidth <= 390 && document.documentElement.scrollWidth <= innerWidth`)
+  await p.close()
+})
+
 await test('Do: compare four pivot edges, release, restore trials and export torque sweeps', async () => {
   const p = await startDo('stability')
   await p.waitForFrame(`typeof stability === 'function' && $('verdict').textContent.includes('pulls it back')`)

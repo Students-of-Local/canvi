@@ -1,0 +1,462 @@
+<title>Experiment lab</title>
+<style>
+#toolbar { margin-bottom: 14px }
+#preset, #field { width: auto }
+#run { margin-left: auto }
+#state { margin: 10px 0; font-size: 13px; overflow-wrap: anywhere }
+#state.bad, .bad { color: #ffaf89 }
+#inputs { align-content: start }
+#inputs details, #guide article { border-top: 1px solid var(--line); padding-top: 10px }
+#inputs details[open] > * + *, #guide article > * + * { margin-top: 10px }
+summary { cursor: pointer }
+#inputs input, #inputs textarea { padding: 6px 8px }
+#inputs textarea { min-height: 75px }
+#inputs .row label { flex-basis: 88px }
+#inputs .row { align-items: end }
+#inputs button { padding: 5px 9px }
+#inputs summary, h2, #guide, #outcome { overflow-wrap: anywhere }
+#guide, #trials { display: grid; gap: 12px }
+#guide h2 { font-size: 18px }
+#guide article h2 { font-size: 15px }
+#guide .material { padding: 13px; border-radius: 8px; background: #101314; border-left: 3px solid var(--accent) }
+#guide .material strong { font-size: 20px; color: var(--accent); display: block }
+#guide .material p, #guide article > p { white-space: pre-wrap; margin-top: 6px; font-size: 13px }
+#guide .material small { display: block; margin-top: 8px }
+#plot { height: clamp(230px, 32vw, 360px) }
+#results > * + * { margin-top: 12px }
+#outcome { align-content: start }
+#outcome:has(#results[hidden] + #guide:empty)::before { content: 'Run the plan to see quantities and results.'; color: var(--muted) }
+#inputs input[type=checkbox] { width: auto; justify-self: start }
+#inputs[inert] { opacity: .5 }
+#inputs label { overflow-wrap: anywhere }
+#inputs details[open] { display: grid; min-width: 0 }
+#inputs summary { color: var(--accent) }
+#inputs .row { min-width: 0 }
+fieldset { margin: 0; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px }
+fieldset > * + * { margin-top: 8px }
+#trials > div { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; border-left: 3px solid; padding-left: 10px }
+#trials small { grid-column: 1 / -1 }
+#json { margin-top: 16px }
+#source { height: 310px; margin: 10px 0; font: 13px/1.5 ui-monospace, monospace; resize: vertical }
+#json p { margin-top: 8px }
+@media(max-width:720px) { #run { margin-left: 0 } #preset { width: 100% } }
+</style>
+<main>
+  <header><h1>Experiment lab</h1>
+    <div class="row"><button id="open">Open plan</button><button id="save">Save plan</button><input type="file" accept=".json" id="file" hidden></div>
+  </header>
+  <div class="row" id="toolbar">
+    <select id="preset" aria-label="Example procedure"></select>
+    <button id="list" disabled>Materials list</button><button id="csv" disabled>Export CSV</button>
+    <button id="run" class="primary">Run</button><button id="stop" hidden>Stop</button>
+  </div>
+  <div id="incoming" class="row" hidden>
+    <span role="status"></span><button id="published">Open published plan</button>
+  </div>
+  <p id="state" role="status"></p>
+  <div class="split">
+    <div class="panel" id="outcome">
+      <section id="results" hidden>
+        <div class="row"><h2>Compare trials</h2><select id="field" aria-label="Plotted state"></select></div>
+        <p id="checks" class="muted"></p>
+        <canvas id="plot" aria-label="Trial trajectories with stage boundaries"></canvas>
+        <div id="trials"></div>
+        <p class="muted">Fixed-step RK4. A ratio above 1 exceeds your step-refinement tolerance. Sample checks can miss brief events, fast oscillations and stiff behavior. Compare with independent observations.</p>
+      </section>
+      <section id="guide"></section>
+    </div>
+    <section id="inputs" class="panel" aria-label="Procedure inputs"></section>
+  </div>
+  <details id="json" class="panel"><summary>Design a procedure · JSON</summary>
+    <p class="muted">Change the steps, state variables, equations, units, checks or sweep. Use t for time. Expressions accept +, -, *, /, ^, parentheses, pi, e, sin, cos, tan, exp, log, sqrt and abs. Stage overrides apply only for that step.</p>
+    <textarea id="source" spellcheck="false" aria-label="Procedure JSON"></textarea>
+    <div class="row"><button id="apply">Apply and run</button><button id="undo">Discard draft</button></div>
+  </details>
+</main>
+<script>
+const instruction = (name, instruction, duration, set) => ({ name, instruction, duration, set })
+const salt = { kind: 'solute', name: 'Sodium chloride (NaCl)', solvent: 'water', target_mM: 100, final_mL: 250,
+  molar_g_mol: 58.443, purity_pct: 100, increment: .1, amountError: .2, volumeError_mL: .15,
+  source: 'Molar mass · NIST Chemistry WebBook, NaCl · https://webbook.nist.gov/cgi/cbook.cgi?ID=7647-14-5' }
+const stock = { kind: 'stock', name: 'Sodium chloride solution', solvent: 'water', target_mM: 20,
+  stock_mM: 100, final_mL: 100, increment: .01, amountError: .03, volumeError_mL: .1 }
+function solution(item) {
+  const solid = item.kind === 'solute'
+  return {
+    title: solid ? 'Solution from a solid' : 'Dilution from stock',
+    assumptions: 'Illustrative measurements. Verify the chemical form, label, purity or stock concentration and instrument specifications. Bounds include only the stated amount and volume errors.',
+    copies: 1,
+    stages: [
+      { name: 'Check equipment', instruction: 'Choose a measuring vessel for the final volume and check the instrument resolution.',
+        materials: [{ kind: 'item', name: solid ? 'Balance' : 'Measuring pipette', quantity: 1, unit: 'instrument', shared: true },
+          { kind: 'item', name: 'Volumetric flask', quantity: 1, unit: 'flask' }] },
+      { name: 'Measure and bring to volume', instruction: 'Check the preparation method for each solution. Record the actual amount and final volume.', materials: [item] }
+    ]
+  }
+}
+const parameter = (value, unit) => ({ value, unit })
+const state = (start, unit, rate) => ({ start, unit, rate, atol: 1e-7 })
+const examples = [
+  solution(salt), solution(stock),
+  { title: 'Reversible reaction', copies: 1,
+    assumptions: 'Illustrative A ⇌ B with first-order rates in a closed, well-mixed system. The rate constants are hypothetical. No physical supplies are specified.',
+    stages: [instruction('Approach equilibrium', 'Compare three forward rates with a fixed reverse rate.', 6),
+      instruction('Change the reverse rate', 'Keep the concentrations continuous as the reverse rate changes.', 6, { kr: .6 })],
+    model: { timeUnit: 's', steps: 160, rtol: 1e-5,
+      parameters: { kf: parameter(.4, '1/s'), kr: parameter(.15, '1/s') }, sweep: { key: 'kf', values: [.15, .4, .9] },
+      states: { B: state(0, 'mM', 'kf*A-kr*B'), A: state(1, 'mM', '-kf*A+kr*B') },
+      checks: [{ name: 'Total concentration', expr: 'A+B', min: .99999999, max: 1.00000001 },
+        { name: 'Nonnegative A', expr: 'A', min: 0 }, { name: 'Nonnegative B', expr: 'B', min: 0 }] } },
+  { title: 'Spring oscillator', copies: 1, assumptions: 'One linear spring and a point mass. Compare damping coefficients. No forcing or dry friction.',
+    stages: [instruction('Release', 'Start from rest and check the trajectory and energy bound.', 10)],
+    model: { timeUnit: 's', steps: 1280, rtol: 1e-5,
+      states: { x: state(1, 'm', 'v'), v: state(0, 'm/s', '(-k*x-d*v)/m') },
+      parameters: { m: parameter(1, 'kg'), k: parameter(4, 'N/m'), d: parameter(.5, 'N·s/m') },
+      sweep: { key: 'd', values: [0, .5, 2] },
+      checks: [{ name: 'Energy ≤ 2 J', expr: '(m*v^2+k*x^2)/2', min: 0, max: 2.000001 }] } },
+  { title: 'Reservoir levels', copies: 1, assumptions: 'Constant inflow per stage and outflow proportional to volume. No overflow or evaporation in the model.',
+    stages: [instruction('Fill', 'Compare inflows for the first hour.', 1), instruction('Drain', 'Open the outlet for two hours.', 2, { loss: .9 })],
+    model: { timeUnit: 'h', steps: 100, rtol: 1e-5, parameters: { inflow: parameter(10, 'L/h'), loss: parameter(.1, '1/h') },
+      states: { Volume: state(10, 'L', 'inflow-loss*Volume') }, sweep: { key: 'inflow', values: [5, 10, 20] },
+      checks: [{ name: 'Within tank capacity', expr: 'Volume', min: 0, max: 25 }] } }
+]
+
+const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? '' })
+const row = (...children) => {
+  const r = el('div')
+  r.className = 'row'
+  r.append(...children)
+  return r
+}
+const fmt = n => +n.toPrecision(12)
+let result, revision = 0, plan, custom
+function message(text, error = false) {
+  $('state').textContent = text
+  $('state').className = error ? 'bad' : 'muted'
+}
+function invalidate() {
+  revision++
+  result = null
+  $('save').disabled = $('csv').disabled = $('list').disabled = true
+  $('stop').hidden = $('results').hidden = true
+  $('run').disabled = $('apply').disabled = false
+  $('guide').replaceChildren()
+  $('trials').replaceChildren()
+  $('plot').width = 1
+  message('Inputs changed. Run again to refresh the results.')
+}
+function revise() {
+  invalidate()
+  $('source').value = JSON.stringify(plan, null, 2)
+  remember()
+}
+function remember() {
+  custom = $('source').value
+  $('preset').options[examples.length].disabled = false
+  $('preset').selectedIndex = examples.length
+}
+function input(obj, key, title, type = 'number') {
+  const label = el('label', title), box = el(type === 'textarea' ? 'textarea' : 'input')
+  if (type !== 'textarea') box.type = type
+  box.value = obj[key] ?? ''
+  box.dataset.key = key
+  box.step = 'any'
+  box.oninput = () => {
+    if (key === 'source' && !box.value) delete obj.source
+    else if (type === 'number') obj[key] = box.value === '' ? null : box.valueAsNumber
+    else obj[key] = box.value
+    // Never silently transfer another compound's constants or reference.
+    if (key === 'name' && obj.kind) {
+      for (const field of ['molar_g_mol', 'purity_pct', 'stock_mM', 'source']) {
+        const linked = box.closest('fieldset').querySelector('[data-key="' + field + '"]')
+        if (linked) { linked.value = ''; delete obj[field] }
+      }
+    }
+    revise()
+  }
+  label.append(box)
+  return label
+}
+function action(label, fn) {
+  const button = el('button', label)
+  button.onclick = fn
+  return button
+}
+function inputs(openStep) {
+  const root = $('inputs'), m = plan.model
+  root.replaceChildren(el('h2', 'Plan inputs'))
+  if (!m || plan.stages.some(s => s.materials?.length)) root.append(input(plan, 'copies', 'Physical copies'))
+  if (m) {
+    root.append(row(input(m, 'steps', 'Intervals / step'), input(m, 'rtol', 'Relative tolerance')))
+    for (const [key, param] of Object.entries(m.parameters || {})) {
+      if (m.sweep?.key !== key) root.append(input(param, 'value', key + ' · ' + param.unit))
+      else {
+        const group = row()
+        m.sweep.values.forEach((_, i) => group.append(input(m.sweep.values, i, key + ' · ' + param.unit)))
+        root.append(el('h2', 'Trial values'), group)
+      }
+    }
+    for (const [key, state] of Object.entries(m.states)) root.append(input(state, 'start', 'Initial ' + key + ' · ' + state.unit))
+  }
+  plan.stages.forEach((step, i) => {
+    const details = el('details')
+    details.open = openStep === i || openStep == null && !!step.materials?.some(r => r.kind !== 'item')
+    details.append(el('summary', i + 1 + '. ' + (step.name || 'New step')))
+    details.append(input(step, 'name', 'Step name', 'text'), input(step, 'instruction', 'Instructions', 'textarea'))
+    if (m) {
+      details.append(input(step, 'duration', 'Duration · ' + m.timeUnit))
+      for (const key of Object.keys(step.set || {})) details.append(input(step.set, key, key + ' · ' + m.parameters[key].unit))
+    }
+    const update = () => { revise(); inputs(i) }
+    for (const [j, item] of (step.materials || []).entries()) {
+      const group = el('fieldset')
+      group.append(input(item, 'name', item.kind === 'item' ? 'Item' : 'Compound and form', 'text'))
+      if (item.kind === 'item') {
+        const shared = el('input'), label = el('label', 'Share across copies')
+        shared.type = 'checkbox'
+        shared.checked = !!item.shared
+        shared.onchange = () => { item.shared = shared.checked; revise() }
+        label.prepend(shared)
+        group.append(row(input(item, 'quantity', 'Quantity'), input(item, 'unit', 'Unit', 'text')), label)
+      } else {
+        const solid = item.kind === 'solute', u = solid ? 'mg' : 'mL'
+        group.append(input(item, 'solvent', 'Solvent', 'text'),
+          row(input(item, 'target_mM', 'Target mM'), input(item, 'final_mL', 'Final mL')),
+          solid ? row(input(item, 'molar_g_mol', 'g/mol'), input(item, 'purity_pct', 'Purity %')) : input(item, 'stock_mM', 'Stock mM'))
+        if ('increment' in item) group.append(input(item, 'increment', 'Instrument increment · ' + u))
+        if ('amountError' in item) group.append(row(input(item, 'amountError', '± ' + u), input(item, 'volumeError_mL', 'Final ± mL')))
+        group.append(action('increment' in item || 'amountError' in item ? 'Remove instrument settings' : '+ Instrument settings', () => {
+          if ('increment' in item || 'amountError' in item) {
+            delete item.increment; delete item.amountError; delete item.volumeError_mL
+          } else item.increment = item.amountError = item.volumeError_mL = null
+          update()
+        }))
+      }
+      group.append(input(item, 'source', 'Reference (optional)', 'text'))
+      group.append(action('Remove', () => { step.materials.splice(j, 1); update() }))
+      details.append(group)
+    }
+    const add = (label, item) => action('+ ' + label, () => {
+      const items = step.materials ??= []
+      items.push({ name: '', ...item })
+      update()
+    })
+    details.append(el('small', 'Add supplies or separate solutions. Each solution has its own final volume.'),
+      row(add('Item', { kind: 'item', quantity: 1, unit: 'piece' }), add('Solid', { kind: 'solute' }), add('Stock', { kind: 'stock' })))
+    if (plan.stages.length > 1) details.append(action('Remove step', () => { plan.stages.splice(i, 1); update() }))
+    root.append(details)
+  })
+  root.append(action('+ Add step', () => {
+    plan.stages.push({ name: 'New step', instruction: '' })
+    revise(); inputs(plan.stages.length - 1)
+  }))
+  root.append(input(plan, 'title', 'Title', 'text'), input(plan, 'assumptions', 'Assumptions', 'textarea'),
+    el('small', 'Use the JSON below for equations and checks. Save your plan before leaving this page.'),
+    action('Run plan', () => { $('run').click(); $('state').scrollIntoView() }))
+}
+function showGuide() {
+  const { guide, plan } = result
+  const root = $('guide')
+  root.replaceChildren(el('h2', plan.title), el('small', plan.assumptions))
+  plan.stages.forEach((step, i) => {
+    const section = el('article')
+    section.append(el('h2', (i + 1) + '. ' + step.name), el('p', step.instruction))
+    if (plan.model) section.append(el('small', [step.duration + ' ' + plan.model.timeUnit,
+      ...Object.entries(step.set || {}).map(([k, v]) => k + ' = ' + v + ' ' + plan.model.parameters[k].unit)].join(' · ')))
+    for (const part of guide.list.filter(p => p.step === i)) {
+      const block = el('div')
+      if (part.required == null) block.append(el('b', part.name), ' · ' + part.detail)
+      else {
+        block.className = 'material'
+        const verb = part.units === 'mg' ? 'Weigh ' : 'Measure '
+        block.append(el('b', part.name), el('strong', verb + fmt(part.amount) + ' ' + part.units + ' per copy'), el('p', part.detail))
+      }
+      if (part.source) block.append(el('small', part.source))
+      section.append(block)
+    }
+    root.append(section)
+  })
+}
+
+const colors = ['#a2e9cb', '#fac481', '#9dbbff', '#f199bf', '#cfabff', '#afe37a']
+function plot() {
+  if (!result?.trials.length) return
+  const { plan: { model, stages }, trials } = result
+  const canvas = $('plot'), w = canvas.clientWidth, h = canvas.clientHeight
+  canvas.width = w * 2; canvas.height = h * 2
+  const g = canvas.getContext('2d'), j = $('field').selectedIndex
+  if (w < 100 || j < 0) return
+  g.scale(2, 2)
+  const total = trials[0].samples.at(-1).t
+  let min = Infinity, max = -Infinity
+  for (const trial of trials) for (const { y } of trial.samples) {
+    min = Math.min(min, y[j]); max = Math.max(max, y[j])
+  }
+  const scale = Math.max(Math.abs(min), Math.abs(max)) || 1
+  const X = t => 60 + t / total * (w - 82)
+  const Y = y => min === max ? h / 2 : 30 + (max / scale - y / scale) / (max / scale - min / scale) * (h - 64)
+  g.font = '12px system-ui'; g.fillStyle = '#adb4b5'; g.strokeStyle = '#283436'
+  for (let i = 0; i <= 4; i++) {
+    const v = min * (1 - i / 4) + max * (i / 4)
+    g.beginPath(); g.moveTo(60, Y(v)); g.lineTo(w - 22, Y(v)); g.stroke()
+    g.fillText(+v.toPrecision(4), 5, Y(v) + 4, 50)
+    if (min === max) break
+  }
+  let t = 0
+  for (const [i, step] of stages.entries()) {
+    const next = t + step.duration
+    if (X(next) - X(t) > 45) g.fillText(step.name, X(t) + 3, 18, X(next) - X(t) - 8)
+    g.beginPath(); g.moveTo(X(t), 25); g.lineTo(X(t), h - 30); g.stroke()
+    t = next
+  }
+  g.fillText('0', 60, h - 10)
+  g.textAlign = 'right'; g.fillText(fmt(total) + ' ' + model.timeUnit, w - 20, h - 10, w - 105)
+  $('trials').replaceChildren()
+  trials.forEach(({ value, samples, error, failure }, i) => {
+    const color = colors[i % colors.length], box = el('div')
+    g.setLineDash(i < colors.length ? [] : [6, 4]); g.lineWidth = 2; g.strokeStyle = color; g.beginPath()
+    for (const { t, y } of samples) g.lineTo(X(t), Y(y[j]))
+    g.stroke()
+    box.style.borderColor = color
+    const label = model.sweep ? model.sweep.key + ' = ' + value + ' ' + model.parameters[model.sweep.key].unit : 'Trial 1'
+    box.append(el('span', label), el('b', +samples.at(-1).y[j].toPrecision(7) + ' ' + model.states[$('field').value].unit))
+    const at = point => ' at ' + fmt(point.t) + ' ' + model.timeUnit + ' · ' + stages[point.stage].name
+    const info = el('small', 'Refinement ratio ' + +error.ratio.toPrecision(4) + (error.key ? ' · ' + error.key + at(error) : '') +
+      (failure ? ' · Outside bounds · ' + failure.name + ' = ' + fmt(failure.actual) + at(failure) : ''))
+    if (failure || error.ratio > 1) info.className = 'bad'
+    box.append(info)
+    $('trials').append(box)
+  })
+}
+$('field').onchange = plot
+new ResizeObserver(plot).observe($('plot'))
+
+function save(name, data, type) { download(name, new Blob([data], { type })) }
+$('save').onclick = () => save('procedure.json', JSON.stringify(result.plan), 'application/json')
+$('list').onclick = () => save('materials.txt', result.guide.lines.join('\n'), 'text/plain')
+$('csv').onclick = () => {
+  const { plan: { model }, trials } = result
+  const lines = [['trial', 'step', 'time', ...(model.sweep ? ['sweep_' + model.sweep.key] : []), ...Object.keys(model.states)].join(',')]
+  trials.forEach(({ samples, value }, i) => {
+    for (const { stage, t, y } of samples) lines.push([i + 1, stage + 1, t, ...(model.sweep ? [value] : []), ...y].join(','))
+  })
+  save('trajectories.csv', lines.join('\n'), 'text/csv')
+}
+async function run() {
+  invalidate()
+  const id = revision, start = performance.now()
+  let mark = start
+  $('run').disabled = $('apply').disabled = true
+  $('stop').hidden = false
+  message('Checking procedure…')
+  try {
+    const next = await simulate($('source').value, async () => {
+      if (performance.now() - mark < 8) return
+      await new Promise(resolve => setTimeout(resolve, 0))
+      if (id !== revision) throw Error('Stopped')
+      mark = performance.now()
+    })
+    if (id !== revision) return
+    const elapsed = performance.now() - start
+    result = next
+    plan = next.plan
+    $('inputs').inert = false
+    inputs()
+    showGuide()
+    const { trials } = next, m = plan.model
+    $('save').disabled = $('list').disabled = false
+    $('csv').hidden = !m
+    $('list').textContent = next.guide.list.length ? 'Materials list' : 'Step guide'
+    if (m) {
+      $('results').hidden = $('csv').disabled = false
+      $('field').replaceChildren(...Object.entries(m.states).map(([key, s]) => new Option(key + ' · ' + s.unit, key)))
+      $('checks').textContent = (m.checks?.length ? 'Check bounds · ' + m.checks.map(c => c.name +
+        ' [' + (c.min ?? '−∞') + ', ' + (c.max ?? '∞') + ']').join(' · ') : 'No bounds supplied') +
+        ' · final values below'
+      plot()
+    }
+    const count = trials.filter(t => t.failure || t.error.ratio > 1).length
+    const summary = []
+    if (m) summary.push(trials.length + (trials.length === 1 ? ' trial' : ' trials'), count + ' flagged', elapsed.toFixed(1) + ' ms')
+    if (!m || next.guide.list.length) summary.push(plan.copies + (plan.copies === 1 ? ' physical copy' : ' physical copies'),
+      next.guide.list.length + (next.guide.list.length === 1 ? ' material entry' : ' material entries'))
+    message(summary.join(' · '), count > 0)
+  } catch (e) {
+    if (id !== revision) return
+    invalidate()
+    message('Unresolved · ' + e.message, true)
+  } finally {
+    if (id === revision) {
+      $('stop').hidden = true
+      $('run').disabled = $('apply').disabled = false
+    }
+  }
+}
+function draft(text) {
+  invalidate()
+  $('source').value = text
+  $('inputs').inert = true
+}
+function choose() {
+  if ($('preset').selectedIndex === examples.length + 1) {
+    plan = { title: '', assumptions: '', copies: 1, stages: [{ name: '', instruction: '' }] }
+    $('inputs').inert = false
+    invalidate()
+    $('source').value = JSON.stringify(plan, null, 2)
+    inputs(0)
+    message('Give your plan a title and assumptions, then fill in the first step.')
+    return
+  }
+  draft(JSON.stringify(examples[$('preset').selectedIndex], null, 2) ?? custom)
+  run()
+}
+$('stop').onclick = () => { invalidate(); message('Stopped. Change inputs or run again.') }
+$('run').onclick = $('apply').onclick = run
+$('source').oninput = () => { invalidate(); remember(); $('inputs').inert = true }
+$('undo').onclick = () => { draft(JSON.stringify(plan, null, 2)); remember(); run() }
+$('open').onclick = () => $('file').click()
+$('file').onchange = async () => {
+  const f = $('file').files[0]
+  if (!f) return
+  $('file').value = ''
+  invalidate()
+  const id = revision
+  try {
+    if (f.size > 65536) throw Error('Open a JSON procedure up to 64 KiB.')
+    const text = await f.text()
+    if (id !== revision) return
+    draft(text)
+    remember()
+    await run()
+    if (!result && $('inputs').inert) $('json').open = true
+  } catch (e) { if (id === revision) message(e.message, true) }
+}
+$('preset').replaceChildren(...examples.map(p => new Option(p.title)), Object.assign(new Option('My plan'), { disabled: true }),
+  new Option('Blank procedure'), Object.assign(new Option('Published plan'), { disabled: true, hidden: true }))
+$('preset').onchange = choose
+// A new published version can be inspected without replacing the local draft.
+let publication = 0
+async function refresh() {
+  const id = ++publication, status = $('incoming').firstElementChild
+  $('incoming').hidden = true
+  try {
+    const text = await (await attachment('procedure.json', 65536))?.text()
+    if (id !== publication || text === undefined) return
+    status.textContent = 'A procedure is available. Local edits stay in My plan.'
+    $('published').onclick = async () => {
+      $('preset').selectedIndex = examples.length + 2
+      draft(text)
+      await run()
+      if (id === publication && !result && $('inputs').inert) $('json').open = true
+    }
+    $('incoming').hidden = $('published').hidden = false
+  } catch (e) {
+    if (id !== publication) return
+    status.textContent = e.message
+    $('published').hidden = true
+    $('incoming').hidden = false
+  }
+}
+if (preview) $('guide').append(el('h2', 'Measurements and simulations'), ...examples.map(p => el('p', p.title)))
+else { choose(); watchFiles(refresh) }
+</script>

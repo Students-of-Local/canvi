@@ -34,6 +34,34 @@ keeps other files and existing capabilities. The shell only shows the source
 as text. The page runs inside the existing sandbox. New starters request no
 capabilities. Anyone with edit access can publish scripts for other viewers.
 
+**Do > Experiment lab** opens a measured procedure. Choose **Blank procedure**
+for a new guide, edit an example or use **Design a procedure** to replace
+the plan with JSON. **Run**
+recomputes the guide and any model. **Save plan** downloads the inputs. **Open
+plan** recomputes everything locally. Save before switching pages. The materials
+list and trajectory CSV are separate downloads. If an agent publishes
+`procedure.json` beside the page, **Open published plan** loads that version.
+Return to **My plan** to recover the local draft before editing the new plan.
+
+Each step can include supplies, shared equipment and separate solutions. A solid
+needs the molar mass of the specified form in g/mol and purity in percent. A
+dilution needs the stock concentration in mM. Both use a target in mM and a
+final solution volume in mL. Physical copies multiply one preparation's quantities.
+Parameter sweeps leave those quantities alone. The guide reports the calculated
+amount, the nearest instrument setting if specified, and the corresponding
+nominal concentration. Bounds only vary amount and final volume by the given
+absolute errors. Verify the form, sources, method and equipment independently.
+
+The optional model integrates coupled first-order equations with fixed-step
+RK4. Each step gets N intervals and a second run at 2N. The plot and CSV use
+the finer run. The largest refinement ratio compares the absolute difference
+at matching times to `atol + rtol * max(abs(fine), abs(coarse))`. A ratio above
+one or a failed sample check flags a trial. The CSV repeats each stage boundary
+with the same state and the new stage number. Controls reset to their baseline
+at each boundary. Units are labels. Stiff systems, short events and rapid
+oscillations can fool both grids. Check independent predictions or measurements
+before interpreting the results. Use a blank Do page for a different solver.
+
 Cellular lab saves a JSON experiment locally and recomputes saved trials on
 import. Mechanics exports time samples. Stability lab compares four tipping
 directions, checks a separate horizontal push for sliding and exports the
