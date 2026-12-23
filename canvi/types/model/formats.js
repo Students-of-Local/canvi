@@ -182,7 +182,8 @@
       }
       const components = children(obj, 'components')
       if (components.length) {
-        check(components.length === 1 && !children(obj, 'mesh').length && components[0].childElementCount <= 48)
+        check(components.length === 1 && !children(obj, 'mesh').length)
+        check(components[0].childElementCount <= 48, 'Use at most 48 component references per 3MF object.')
         const refs = children(components[0], 'component')
         check(refs.length && refs.length === components[0].childElementCount)
         ancestors.add(id)

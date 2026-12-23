@@ -14,6 +14,7 @@ function validateWorkshop({ machine: m, parts = [], supplies = [], fits = [] }) 
   for (const p of [...parts, ...supplies]) {
     check(p && (p.material == null || typeof p.material === 'string') && (p.qty == null || Number.isSafeInteger(p.qty) && p.qty > 0))
     check((p.filament === undefined || positive(p.filament)) && (p.pcb === undefined || pcb(p.pcb)))
+    if (p.pcb?.normal !== undefined) check(['X', 'Y', 'Z'].includes(p.pcb.normal))
     if (p.stock !== undefined) check(p.stock && positive(p.stock.amount) && name(p.stock.unit) && p.stock.amount * (p.qty ?? 1) <= Number.MAX_SAFE_INTEGER)
   }
   const mm = n => Number.isFinite(n) && Math.abs(n) <= 1e6 && +n.toFixed(6) === n
@@ -37,9 +38,13 @@ function checkMachine(machine, parts, supplies = []) {
     const notes = [], part = index < parts.length
     if (m.volume && part) {
       if (!Array.isArray(p.size) || p.size.length !== 3 || !p.size.every(x => Number.isFinite(x) && x >= 0)) throw Error('Supply XYZ dimensions in mm.')
-      const orders = p.pcb ? ['XYZ', 'YXZ'] : ['XYZ', 'YXZ', 'XZY', 'ZXY', 'YZX', 'ZYX']
-      const fit = orders.find(order => [...order].every((axis, i) => p.size['XYZ'.indexOf(axis)] <= m.volume[i]))
-      notes.push(p.size.map(x => +x.toPrecision(7)).join(' × ') + ' mm · ' + (fit === 'XYZ' ? 'fits upright' : fit ? 'rotate to ' + fit : 'exceeds box in tested orientations'))
+      const orders = ['XYZ', 'YXZ', 'XZY', 'ZXY', 'YZX', 'ZYX'].filter(s => !p.pcb || s[2] === p.pcb.normal)
+      // Use the same seven significant digits for Float32 bounds and displayed dimensions.
+      const size = p.size.map(x => +x.toPrecision(7))
+      const fit = orders.find(order => [...order].every((axis, i) => size['XYZ'.indexOf(axis)] <= m.volume[i]))
+      const result = !orders.length ? 'fit unknown without a board normal' :
+        fit === 'XYZ' ? 'fits upright' : fit ? 'rotate to ' + fit : 'exceeds box in tested orientations'
+      notes.push(size.join(' × ') + ' mm · ' + result)
     }
     if (m.materials && part) {
       const listed = m.materials.some(s => s.trim().toLowerCase() === p.material?.trim().toLowerCase())

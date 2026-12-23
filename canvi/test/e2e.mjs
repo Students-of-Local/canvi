@@ -1245,6 +1245,57 @@ await test('3D Builds: sourced machine checks, stock, repeatable tolerance trial
   fit.terms[0].tolerance = -1
   publish()
   await p.waitForFrame(`document.querySelector('#error').textContent.includes('tolerance')`)
+  assert.equal(await run(`return $('#revision').innerText`), 'Showing v2')
+  fit.terms[0].tolerance = .03
+  machine.name = 'New machine'
+  publish()
+  await p.waitForFrame(`document.querySelector('#revision').hidden && document.querySelector('#workshop').textContent.includes('New machine')`)
+  assert.equal(await run(`return $('#error').hidden`), true)
+  const check = (dimensions, part) => run(`return checkMachine({name:'Shop',source:'Spec',volume:${JSON.stringify(dimensions)}},[${JSON.stringify(part)}]).join(' ')`)
+  for (const normal of ['Y','Z', null]) {
+    const board = { name: 'PCB', size: normal === 'Z' ? [100,80,1.6] : [100,1.6,80], pcb: { ...machine.pcb } }
+    if (normal) board.pcb.normal = normal
+    assert.match(await check([110,50,100], board), normal ? /exceeds box/ : /fit unknown/)
+    if (normal) assert.match(await check([110,80,100], board), /fits upright|rotate to XZY/)
+  }
+  await p.close()
+})
+
+await test('3D Builds: preserve scene units on first import and compare decimal machine dimensions', async () => {
+  const id = idOf(canvi(['new', 'model', '--title', 'Scale']))
+  const scene = { unit: 'm', parts: [], setting: [{ name: 'Person', person: true, heightMM: 1700, path: [[0,0,0],[1,0,0]] }] }
+  file('scale/project/model.json', JSON.stringify(scene))
+  canvi(['publish', join(tmp, 'scale'), '--id', id])
+  const p = await browser.open(url + '/a/' + id)
+  await p.waitForFrame(`!document.querySelector('#add').hidden`)
+  const triangle = x => `solid part\nfacet normal 0 0 1 outer loop vertex 0 0 0 vertex ${x} 0 0 vertex 0 ${x} 0 endloop endfacet\nendsolid part`
+  const send = (data, unit = 'mm') => p.frame(`(() => {
+    const d = new DataTransfer(), files = document.querySelector('#files')
+    document.querySelector('#inputUnit').value = '${unit}'
+    d.items.add(new File([Uint8Array.from(atob('${Buffer.from(data).toString('base64')}'), c => c.charCodeAt(0))], 'Part.stl'))
+    files.files = d.files; files.dispatchEvent(new Event('change'))
+  })()`)
+  const invalid = Buffer.alloc(134)
+  invalid.writeUInt32LE(1, 80)
+  ;[0,0,0,1,1,1,2,2,2].forEach((x, i) => invalid.writeFloatLE(x, 96 + 4*i))
+  for (const data of [invalid, triangle(1).replace('vertex 1 0 0', 'vertex 0 2 0')]) {
+    await send(data)
+    await p.waitForFrame(`!document.querySelector('#add').disabled && document.querySelector('#error').textContent.includes('Invalid STL')`)
+    assert.match(canvi(['log', id]), /^v2\s/)
+  }
+  await send(triangle(.1))
+  await p.waitForFrame(`document.querySelector('#pick').options.length === 1`)
+  const saved = JSON.parse(canvi(['get', id, 'project/model.json']))
+  assert.equal(saved.unit, 'm')
+  assert.equal(saved.parts[0].unit, 'mm')
+  assert.deepEqual(saved.setting, scene.setting)
+  for (const [scale, x] of [[1,.1],[1000,.0001],[1,.1000001]]) {
+    const line = await p.frame(`(() => {
+      const part = mesh(new TextEncoder().encode(${JSON.stringify(triangle(x))}).buffer, ${scale})
+      return checkMachine({name:'Shop',source:'Profile',volume:[.1,.1,1]}, [part]).join(' ')
+    })()`)
+    assert.match(line, x > .1 ? /exceeds box/ : /fits upright/)
+  }
   await p.close()
 })
 
@@ -1280,17 +1331,22 @@ await test('3D Builds: import compressed 3MF components and OBJ, export in mm, r
   const id = idOf(canvi(['new', 'model', '--title', 'Formats'])), p = await browser.open(url + '/a/' + id)
   await p.waitForFrame(`!document.querySelector('#add').hidden`)
   const obj = 'v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf -4 -3 -2 -1'
-  const send = model => p.frame(`(() => {
+  const send = (model, extra = true) => p.frame(`(() => {
     const d = new DataTransfer(), files = document.querySelector('#files')
-    d.items.add(new File([${JSON.stringify(obj)}], 'Plate.obj'))
+    if (${extra}) d.items.add(new File([${JSON.stringify(obj)}], 'Plate.obj'))
     d.items.add(new File([Uint8Array.from(atob('${fixture(model)}'), c => c.charCodeAt(0))], 'Parts.3mf'))
     files.files = d.files; files.dispatchEvent(new Event('change'))
   })()`)
   await send(xml.replace('component objectid="1"', 'component objectid="2"'))
   await p.waitForFrame(`!document.querySelector('#error').hidden && !document.querySelector('#add').disabled`)
   assert.match(canvi(['log', id]), /^v1\s/)
-  await send(xml.replace(/<component [^>]+\/>/, '<component objectid="1"/>'.repeat(49)))
-  await p.waitForFrame(`!document.querySelector('#add').disabled`)
+  const placements = n => xml.replace('<item objectid="1"/>', '').replace(/<component [^>]+\/>/, '<component objectid="1"/>'.repeat(n))
+  await send(placements(49), false)
+  await p.waitForFrame(`!document.querySelector('#add').disabled && document.querySelector('#error').textContent.includes('48 component references')`)
+  assert.match(canvi(['log', id]), /^v1\s/)
+  assert.equal(await p.frame(`importMesh(new File([Uint8Array.from(atob('${fixture(placements(48))}'), c => c.charCodeAt(0))], 'max.3mf')).then(result => result.length)`), 48)
+  await send(placements(48))
+  await p.waitForFrame(`!document.querySelector('#add').disabled && document.querySelector('#error').textContent.includes('48 meshes')`)
   assert.match(canvi(['log', id]), /^v1\s/)
   await send(xml)
   await p.waitForFrame(`document.querySelector('#pick').options.length === 3`)
@@ -1339,6 +1395,8 @@ await test('Data: filter, sort, chart and export imported rows across versions',
   await upload('invalid.csv', 'Name,Count\n"unclosed,1')
   await p.waitForFrame(`document.querySelector('#alert').textContent.includes('quoted')`)
   assert.match(canvi(['log', id]), /^v2\s/)
+  await run(`const d = new DataTransfer(); d.items.add(new File([JSON.stringify(Array(50001).fill({}))], 'many.json')); $('#file').files = d.files; $('#file').dispatchEvent(new Event('change'))`)
+  await p.waitForFrame(`document.querySelector('#alert').textContent.includes('50,000')`)
   await upload('items.json', '[{"Name":"<img src=x>","Count":4},{"Name":"Apple","Count":6}]')
   await p.waitForFrame(`document.querySelector('tbody td')?.textContent === '<img src=x>'`)
   await run(`$('th button').click()`)

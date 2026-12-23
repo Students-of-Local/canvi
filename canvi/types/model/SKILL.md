@@ -68,7 +68,8 @@ placement becomes a part. Imports normalize OBJ and 3MF to binary STL.
 3MF export writes assembled geometry in mm. It omits the setting, colors,
 instructions, slicer options and textures. STEP attachments are downloads
 only. The browser limits OBJ and 3MF to 160,000 triangles per file, ZIPs to
-256 entries and 32 MiB expanded, and model XML and exported ZIPs to 16 MiB.
+256 entries and 32 MiB expanded, and model XML and 3MF exports to 16 MiB.
+Per-part ZIPs use the 24 MiB project budget plus notes and directory entries.
 
 Add up to 16 named `views` as the project evolves. The plus menu offers
 `wind` (steady drag), `bounce` (undamped natural frequency) and `response`
@@ -115,7 +116,11 @@ For a PCB, put `"pcb":{"trace":0.15,"gap":0.15,"drill":0.3}` on the
 machine for its minima and on the part for the smallest features in the
 design. These values come from the author. Canvi compares dimensions and
 material names. It does not parse board layouts, slice a model or plan
-fixture clearance. Boards stay flat. Other parts try all six axis orders.
+fixture clearance. For a flat board add `"normal":"Z"` inside the part's
+`pcb` object, using the assembly axis perpendicular to the board (X, Y or Z).
+Without a normal the fit is unknown. Other parts try all six axis orders.
+The fit check rounds mesh extents to seven significant digits in mm.
+Allow additional clearance for manufacturing and model precision.
 Stock is per piece, including on supplies.
 
 Each fit adds signed nominal dimensions with independent, uniformly

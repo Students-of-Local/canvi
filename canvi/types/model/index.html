@@ -43,6 +43,7 @@ footer, #empty, #activity, #error { position: absolute; bottom: 16px; left: 50%;
 footer { padding: 6px; flex-wrap: wrap; justify-content: center }
 #empty { bottom: 14%; font-size: 16px; line-height: 2 }
 #activity, #error { top: 10px; bottom: auto; background: #a04720; padding: 4px 12px; overflow-wrap: anywhere }
+#revision { position: absolute; top: 6px; left: 6px; background: #692521; padding: 4px 8px; border-radius: 6px }
 #error { background: #692521; padding: 10px }
 #caption { flex-basis: 100%; overflow-wrap: anywhere }
 input[type=range] { width: 120px }
@@ -75,6 +76,7 @@ input[type=range] { width: 120px }
       <span id="caption"></span><button id="prev" aria-label="Previous step">‹</button><button id="play">Play</button>
       <input type="range" id="progress" aria-label="Build progress" value="0"><button id="next" aria-label="Next step">›</button>
     </footer>
+    <div id="revision" role="status" hidden></div>
     <div id="error" role="alert" hidden></div>
   </section>
   <aside hidden>

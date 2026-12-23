@@ -45,9 +45,11 @@
     check(Array.isArray(data) && data.length, 'Provide a table or an array of records.')
     let names, records
     if (Array.isArray(data[0])) {
+      size(data.length - 1, data[0].length)
       names = data[0]
       records = data.slice(1)
     } else {
+      size(data.length, 0)
       const keys = new Set()
       for (const row of data) {
         check(row && typeof row === 'object' && !Array.isArray(row), 'Use an array of flat records.')

@@ -295,6 +295,25 @@
   // Parse the whole assembly before publishing a single version. Never use
   // a user-supplied path outside this version's project directory.
   const check = (ok, msg = 'Check project/model.json and its part files.') => { if (!ok) throw Error(msg) }
+  // The current token follows the head. Old versions have a pinned token.
+  // Bound the decoded stream even if there is no Content-Length header.
+  async function projectFile(file, limit, optional = false) {
+    const response = await fetch(file)
+    if (optional && response.status === 404) return null
+    check(response.ok, 'Missing ' + file)
+    const reader = response.body.getReader(), chunks = []
+    let size = 0
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if ((size += value.length) > limit) {
+        await reader.cancel()
+        throw Error(file + ' exceeds the remaining file budget of ' + limit + ' bytes.')
+      }
+      chunks.push(value)
+    }
+    return new Blob(chunks)
+  }
   async function read(data, uploads) {
     const { parts, setting = [], supplies = [], views = [], unit = 'mm' } = data
     check([parts, setting, supplies].every(Array.isArray) && ['mm', 'm'].includes(unit))
@@ -310,7 +329,13 @@
     }
     validateWorkshop(data)
     const files = new Set(), meshes = []
-    let total = 0
+    let remaining = 24 << 20
+    async function asset(file, max = remaining) {
+      const path = 'project/' + file
+      const blob = uploads.get(path) || await projectFile(path, Math.min(max, remaining))
+      check(blob.size <= max && (remaining -= blob.size) >= 0, 'Use at most 16 MiB per STL and 24 MiB total.')
+      return blob.arrayBuffer()
+    }
     for (const p of [...parts, ...setting, ...supplies]) {
       check(p && typeof p.name === 'string' && p.name.trim() && p.name.length <= 160)
       check(p.note == null || short(p.note))
@@ -326,10 +351,8 @@
       }
       check(typeof p.file === 'string' && /^[a-z0-9][a-z0-9_. -]{0,120}\.stl$/i.test(p.file) && !files.has(p.file))
       files.add(p.file)
-      const file = 'project/' + p.file, blob = uploads.get(file) || await fetch(file).then(r => { check(r.ok, 'Missing ' + p.file); return r.blob() })
-      check(blob.size <= 16 * 2 ** 20 && (total += blob.size) <= 24 * 2 ** 20, 'Use at most 16 MiB per STL and 24 MiB total.')
       check(['mm', 'm'].includes(p.unit ?? unit))
-      const shape = mesh(await blob.arrayBuffer(), (p.unit ?? unit) === 'm' ? 1000 : 1, p.axis)
+      const shape = mesh(await asset(p.file, 16 << 20), (p.unit ?? unit) === 'm' ? 1000 : 1, p.axis)
       const color = p.color || '#ecdfc6'
       check(typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color))
       const attachments = {}
@@ -337,18 +360,12 @@
       for (const name of p.files || []) {
         check(typeof name === 'string' && /^[a-z0-9][a-z0-9_. -]{0,120}\.(gbr|g[bt][losmp]|drl|kicad_pcb|kicad_sch|csv|dxf|svg|pdf)$/i.test(name))
         check(!Object.keys(attachments).some(k => k.toLowerCase() === name.toLowerCase()))
-        const r = await fetch('project/' + name)
-        check(r.ok, 'Missing ' + name)
-        attachments[name] = new Uint8Array(await r.arrayBuffer())
-        check((total += attachments[name].length) <= 24 * 2 ** 20, 'Use at most 24 MiB of geometry and files.')
+        attachments[name] = new Uint8Array(await asset(name))
       }
       let stepBytes
       if (p.cad != null) {
         check(typeof p.cad === 'string' && /^[a-z0-9][a-z0-9_. -]{0,120}\.ste?p$/i.test(p.cad))
-        const r = await fetch('project/' + p.cad)
-        check(r.ok, 'Missing ' + p.cad)
-        stepBytes = await r.arrayBuffer()
-        check((total += stepBytes.byteLength) <= 24 * 2 ** 20, 'Use at most 24 MiB of geometry.')
+        stepBytes = await asset(p.cad)
       }
       meshes.push({ ...p, ...shape, stepBytes, attachments, rgb: color.slice(1).match(/../g).map(x => parseInt(x, 16)) })
     }
@@ -357,6 +374,7 @@
   function display({ data, meshes }, revision, remote) {
     const previous = current()?.file, keep = remote && parts.length && adjusted && camera
     model = data; version = revision; dirty = false
+    $('revision').hidden = true
     parts = meshes.slice(0, data.parts.length); setting = meshes.slice(parts.length)
     selected = Math.max(0, parts.findIndex(p => p.file === previous))
     $('modulus').value = ''
@@ -372,18 +390,25 @@
     if (keep) { camera = keep; adjusted = true }
     track()
   }
-  let work = Promise.resolve()
+  let work = Promise.resolve(), fresh = false
   const queue = fn => { work = work.then(fn).catch(e => status(e.code === 'conflict' ? 'A newer version exists. Reload before editing.' : e.message)) }
   function load(revision, remote) {
     queue(async () => {
       if (remote && revision <= version) return
+      if (model) {
+        $('revision').textContent = 'Showing v' + version
+        $('revision').hidden = false
+      }
       check(!dirty, 'Changes elsewhere. Copy your edits and reload before saving.')
-      const r = await fetch(path)
-      check(+r.headers.get('Content-Length') <= 1024 * 1024, 'Use a manifest under 1 MiB.')
-      check(r.status === 404 || r.ok)
-      const next = await read(r.ok ? await r.json() : { parts: [] }, new Map())
+      const manifest = await projectFile(path, 1 << 20, true)
+      const next = await read(manifest ? JSON.parse(await manifest.text()) : { parts: [] }, new Map())
+      if (live) {
+        const head = (await art.info()).version
+        if (head !== revision) return load(head, true)
+      }
       check(!dirty, 'Changes elsewhere. Copy your edits and reload before saving.')
       status('')
+      fresh = !manifest
       display(next, revision, remote)
     })
   }
@@ -394,7 +419,7 @@
     queue(async () => {
       const data = structuredClone(model), uploads = new Map(), put = {}
       const unit = $('inputUnit').value
-      if (!data.parts.length) data.unit = /\.3mf$/i.test(files[0]?.name) ? 'mm' : unit
+      if (fresh && files.length) data.unit = /\.3mf$/i.test(files[0]?.name) ? 'mm' : unit
       check(files.length <= 48 && files.reduce((sum, f) => sum + f.size, 0) <= 24 * 2 ** 20, 'Choose up to 48 files totaling at most 24 MiB.')
       let total = 0
       for (const f of files) {
@@ -421,6 +446,7 @@
       check(new Blob([put[path]]).size <= 1024 * 1024, 'Use a manifest under 1 MiB.')
       const r = await art.write(put, { base: version })
       status('')
+      fresh = false
       display(next, r.version)
     })
     work = work.finally(() => { for (const id of controls) $(id).disabled = false })

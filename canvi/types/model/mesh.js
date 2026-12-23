@@ -31,6 +31,11 @@ function mesh(bytes, scale, axis) {
     lo[d] = Math.min(lo[d], v[i])
     hi[d] = Math.max(hi[d], v[i])
   }
+  for (let i = 0; i < v.length; i += 9) {
+    const a = v[i+3] - v[i], b = v[i+4] - v[i+1], c = v[i+5] - v[i+2]
+    const x = v[i+6] - v[i], y = v[i+7] - v[i+1], z = v[i+8] - v[i+2]
+    if (b*z === c*y && c*x === a*z && a*y === b*x) invalid()
+  }
   const size = hi.map((x, d) => x - lo[d])
   if (size.filter(x => x > 0).length < 2) invalid()
   // A declared axis also handles beams placed diagonally in the assembly.
