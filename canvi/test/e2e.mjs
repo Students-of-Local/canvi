@@ -2913,13 +2913,16 @@ await test('Do: decode a recorded animation and a trimmed, color-inverted video 
   const markers = [await sample(.90), await sample(1.35)]
   await clip.frame(`$('start').value = .75; $('end').value = 1.55; $('look').value = 'invert(1)'`)
   await interrupt(clip, 'export')
-  // Waiting for a decoder to start must not count toward the exported selection.
+  assert.equal(await clip.frame('video.playbackRate'), 1)
+  // Neither slow startup nor a late play() resolution may move the trim.
+  // Delay the response after starting the decoder as well as before it.
   await clip.frame(`(() => {
     const play = video.play.bind(video)
     video.play = async () => {
       delete video.play
       await new Promise(resolve => setTimeout(resolve, 750))
-      return play()
+      await play()
+      await new Promise(resolve => setTimeout(resolve, 520))
     }
     $('export').click()
   })()`)
