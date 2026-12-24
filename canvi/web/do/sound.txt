@@ -1,0 +1,274 @@
+<title>Sound studio</title>
+<style>
+  main { max-width: 1050px; margin: 4vh auto }
+  #drop { display: grid; place-items: center; min-height: 48vh; gap: 10px; align-content: center; border: 1px dashed #56605d; border-radius: 16px; text-align: center; padding: 24px }
+  #drop b { font-size: 21px; font-weight: 550 }
+  #drop svg { margin-bottom: 12px; color: var(--accent) }
+  #drop.over { background: #18372d }
+  #controls, #footer { justify-content: space-between; margin-block: 20px }
+  #status { min-height: 24px; margin-block: 14px; overflow-wrap: anywhere }
+  #editor { display: grid; gap: 24px }
+  #sound { max-width: min(55vw, 320px); width: auto }
+  #wave { width: 100%; height: clamp(116px, 23vh, 240px); border-radius: 10px; touch-action: pan-y; cursor: ew-resize }
+  #reverse { align-self: end }
+  #params { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)) }
+  .group { display: flex; gap: 3px; background: var(--panel); padding: 4px; border-radius: 10px }
+  .group button { background: transparent; border: 0 }
+  button[aria-pressed=true] { background: #28483f; color: var(--accent) }
+  #grid { display: grid; gap: 18px }
+  .lane { display: grid; grid-template-columns: 125px repeat(16, minmax(0, 1fr)); gap: 5px }
+  .lane button { padding: 0; min-height: 40px; font-size: 12px; border-radius: 6px; background: #202223 }
+  .lane .pick { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 10px; font-size: 14px }
+  .lane button:nth-child(4n+2) { border-color: #64736d }
+  .lane button[aria-pressed=true] { color: var(--bg); background: var(--accent) }
+  .lane button.now { outline: 2px solid white }
+  #tempo { width: 80px }
+  @media(max-width: 740px) {
+    main { margin-block: 8px }
+    .lane { grid-template-columns: repeat(8, 1fr) }
+    .lane .pick { grid-column: 1/-1; justify-self: start; max-width: 100%; min-height: 28px }
+    #editor { gap: 14px }
+    #params { grid-template-columns: 1fr 1fr; gap: 10px }
+  }
+</style>
+<main>
+  <header><h1>Sound studio</h1><div class="row">
+    <button id="restore">Open project</button><input type="file" id="project" accept=".json" hidden>
+    <button id="save" hidden>Save project</button>
+    <button id="add" hidden>Add audio</button><input type="file" id="files" accept="audio/*" multiple hidden>
+  </div></header>
+  <section id="drop">
+    <svg width="64" height="48" viewBox="0 0 64 48" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" aria-hidden="true">
+      <path d="M5 20v8 M14 10v28 M23 16v16 M32 3v42 M41 13v22 M50 8v32 M59 21v6"/>
+    </svg>
+    <b>Start with your sounds</b>
+    <p class="muted">Drop a clip to shape an effect or layer several into a beat.</p>
+    <button class="primary" id="choose">Choose audio</button>
+    <small class="muted">Up to 8 clips · 30 seconds each · 8 MiB total</small>
+  </section>
+  <section id="work" hidden>
+    <div class="row" id="controls">
+      <div class="group"><button id="one">Clip</button><button id="beat">Beat</button></div>
+      <div class="row" id="picker"><select id="sound" aria-label="Selected clip"></select><button id="remove">Remove</button></div>
+      <label id="speed" class="row" hidden>Tempo <input type="number" min="40" max="240" id="tempo" value="120"> BPM</label>
+    </div>
+    <section id="editor">
+      <canvas id="wave" width="1600" height="320" aria-label="Waveform. Drag a boundary or edit the start and end times."></canvas>
+      <div id="params">
+        <label>Start (s)<input type="number" id="start" step="any" min="0"></label>
+        <label>End (s)<input type="number" id="end" step="any" min="0"></label>
+        <label>Speed (×)<input type="number" id="rate" step=".05" min=".5" max="2"></label>
+        <label>Gain (%)<input type="number" id="gain" step="1" min="0" max="200"></label>
+        <label>Fade (ms)<input type="number" id="fade" step="1" min="0" max="1000"></label>
+        <button id="reverse">Reverse</button>
+      </div>
+    </section>
+    <section id="grid" hidden aria-label="One bar of sixteen steps"></section>
+    <div class="row" id="footer">
+      <div class="row"><button class="primary" id="play">Play</button><output id="length"></output></div>
+      <button id="export">Export WAV</button>
+    </div>
+  </section>
+  <p class="muted" id="status" role="status">Your audio stays in this browser. Save a project to keep your work.</p>
+</main>
+<dialog id="replace" class="panel" aria-labelledby="question">
+  <form method="dialog">
+    <h2 id="question">Replace the open clips and pattern?</h2>
+    <p>Save the current project first to keep your changes.</p>
+    <div class="row"><button value="cancel" autofocus>Cancel</button><button class="primary" value="replace">Replace</button></div>
+  </form>
+</dialog>
+<script>
+let clips = [], selected = 0, beat = false, playing, frame, busy = false
+const say = message => $('status').textContent = message
+function stop() {
+  cancelAnimationFrame(frame)
+  if (playing) {
+    playing.pause()
+    URL.revokeObjectURL(playing.src)
+    playing = null
+    say('Stopped.')
+  }
+  for (const cell of document.querySelectorAll('.now')) cell.classList.remove('now')
+  $('play').textContent = 'Play'
+}
+async function task(action) {
+  if (busy) return
+  stop()
+  busy = true
+  document.querySelector('main').inert = true
+  try { await action() }
+  catch (err) { stop(); say(err.message) }
+  finally { busy = false; document.querySelector('main').inert = false }
+}
+function waveform() {
+  const { buffer, start, end } = clips[selected], data = buffer.getChannelData(0)
+  const right = buffer.numberOfChannels === 2 ? buffer.getChannelData(1) : data
+  const canvas = $('wave'), ctx = canvas.getContext('2d'), { width: w, height: h } = canvas
+  const a = w * start / buffer.duration, b = w * end / buffer.duration
+  ctx.fillStyle = '#191c1c'; ctx.fillRect(0, 0, w, h)
+  ctx.fillStyle = '#19352e'; ctx.fillRect(a, 0, b - a, h)
+  const stride = Math.max(1, Math.floor(data.length / w / 40))
+  for (let x = 0; x < w; x += 3) {
+    let peak = 0
+    for (let i = Math.floor(x * data.length / w); i < Math.min(data.length, (x+3) * data.length / w); i += stride) peak = Math.max(peak, Math.abs(data[i]), Math.abs(right[i]))
+    ctx.fillStyle = x >= a && x < b ? '#99e6c5' : '#666c69'
+    const size = 1 + peak * h * .44
+    ctx.fillRect(x, h/2 - size, 2, size * 2)
+  }
+  ctx.fillStyle = '#fff'
+  for (const x of [a,b]) ctx.fillRect(Math.max(0, Math.min(w - 5, x - 2)), 0, 5, h)
+}
+const factors = {start:1, end:1, rate:1, gain:100, fade:1000}
+function refresh() {
+  stop()
+  $('drop').hidden = !!clips.length
+  $('work').hidden = $('add').hidden = $('save').hidden = !clips.length
+  if (!clips.length) return
+  $('editor').hidden = $('picker').hidden = beat
+  $('grid').hidden = $('speed').hidden = !beat
+  $('one').setAttribute('aria-pressed', !beat)
+  $('beat').setAttribute('aria-pressed', beat)
+  $('sound').replaceChildren(...clips.map(c => new Option(c.name)))
+  $('sound').selectedIndex = selected
+  const c = clips[selected]
+  for (const [id, factor] of Object.entries(factors)) $(id).value = +(c[id] * factor).toFixed(6)
+  $('reverse').setAttribute('aria-pressed', c.reverse)
+  if (!beat) waveform()
+  else $('grid').replaceChildren(...clips.map((clip, index) => {
+    const row = document.createElement('div'), pick = document.createElement('button')
+    row.className = 'lane'
+    pick.className = 'pick'; pick.textContent = clip.name
+    pick.title = 'Edit ' + clip.name
+    pick.onclick = () => { selected = index; beat = false; refresh() }
+    row.append(pick)
+    clip.steps.forEach((active, i) => {
+      const pad = document.createElement('button')
+      pad.textContent = i+1
+      pad.setAttribute('aria-label', clip.name + ' step ' + (i+1))
+      pad.setAttribute('aria-pressed', active)
+      pad.onclick = () => {
+        stop()
+        clip.steps[i] = !clip.steps[i]
+        pad.setAttribute('aria-pressed', clip.steps[i])
+        say(clip.name + ' · Step ' + (i+1) + (clip.steps[i] ? ' on' : ' off'))
+      }
+      row.append(pad)
+    })
+    return row
+  }))
+  timing()
+  say(beat ? 'Tap steps to place sounds. Select a clip name to edit it. The loop ends after one bar.' : 'Drag either edge of the selection or enter exact times.')
+}
+function timing() {
+  const c = clips[selected], duration = beat ? 240 / +$('tempo').value : (c.end - c.start) / c.rate
+  $('length').textContent = Number.isFinite(duration) ? duration.toFixed(3) + ' s' : ''
+}
+function add(files) {
+  if (!files.length) return
+  task(async () => {
+    const used = clips.reduce((n, c) => n + c.raw.length, 0)
+    if (clips.length + files.length > 8 || files.reduce((n, f) => n + f.size, used) > maxBytes) {
+      throw Error('Use up to 8 clips and 8 MiB total.')
+    }
+    say('Opening audio…')
+    const incoming = await readClips(files, false)
+    selected = clips.length
+    clips.push(...incoming)
+    refresh()
+  })
+}
+$('choose').onclick = $('add').onclick = () => $('files').click()
+$('files').onchange = e => { add([...e.target.files]); e.target.value = '' }
+$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over') }
+$('drop').ondragleave = () => $('drop').classList.remove('over')
+$('drop').ondrop = e => { e.preventDefault(); $('drop').ondragleave(); add([...e.dataTransfer.files]) }
+$('remove').onclick = () => { clips.splice(selected, 1); selected = Math.max(0, selected - 1); refresh(); if (!clips.length) say('Choose audio to start again.') }
+$('sound').onchange = e => { selected = e.target.selectedIndex; refresh() }
+$('one').onclick = () => { beat = false; refresh() }
+$('beat').onclick = () => { beat = true; refresh() }
+$('reverse').onclick = () => { clips[selected].reverse = !clips[selected].reverse; refresh() }
+$('tempo').oninput = () => { stop(); timing() }
+for (const [id, factor] of Object.entries(factors)) $(id).onchange = () => {
+  try {
+    clips[selected] = validate({ ...clips[selected], [id]: $(id).valueAsNumber / factor })
+    refresh()
+  } catch (e) { refresh(); say(e.message) }
+}
+$('wave').onpointerdown = e => {
+  const canvas = $('wave'), box = canvas.getBoundingClientRect(), c = clips[selected]
+  const time = e => Math.min(c.buffer.duration, Math.max(0, (e.clientX - box.left) / box.width * c.buffer.duration))
+  const key = time(e) < (c.start + c.end)/2 ? 'start' : 'end'
+  stop()
+  canvas.setPointerCapture(e.pointerId)
+  canvas.onpointermove = event => {
+    const t = time(event)
+    if (key === 'start' ? t + 1/sampleRate >= c.end : t - 1/sampleRate <= c.start) return
+    c[key] = t
+    $(key).value = +t.toFixed(6)
+    waveform(); timing()
+  }
+  canvas.onlostpointercapture = () => { canvas.onpointermove = null }
+  canvas.onpointermove(e)
+}
+function output(save) {
+  if (playing) { stop(); if (!save) return }
+  task(async () => {
+    say('Rendering…')
+    const buffer = await mix(beat ? clips : [clips[selected]], beat ? $('tempo').valueAsNumber : null)
+    const file = wav(buffer)
+    if (save) { download(beat ? 'beat.wav' : 'effect.wav', file); say('WAV ready.'); return }
+    const audio = playing = new Audio(URL.createObjectURL(file))
+    audio.loop = beat
+    audio.onended = () => { if (audio === playing) stop() }
+    await audio.play()
+    if (playing !== audio) return
+    $('play').textContent = 'Stop'
+    say(beat ? 'Looping one bar.' : 'Playing the selection.')
+    if (beat) {
+      const lanes = [...document.querySelectorAll('.lane')]
+      let prev = -1
+      const tick = () => {
+        const i = Math.min(15, Math.floor(audio.currentTime * 16 / buffer.duration))
+        if (i !== prev) for (const lane of lanes) {
+          if (prev >= 0) lane.children[prev+1].classList.remove('now')
+          lane.children[i+1].classList.add('now')
+        }
+        prev = i; frame = requestAnimationFrame(tick)
+      }
+      tick()
+    }
+  })
+}
+$('play').onclick = () => output(false)
+$('export').onclick = () => output(true)
+$('save').onclick = () => task(() => {
+  const data = { version: 1, tempo: checked($('tempo').valueAsNumber, 40, 240), beat, clips: clips.map(encodeClip) }
+  download('sound.json', new Blob([JSON.stringify(data)], {type:'application/json'}))
+  say('Project includes a copy of your source clips.')
+})
+$('restore').onclick = () => $('project').click()
+$('project').onchange = e => {
+  const file = e.target.files[0]
+  e.target.value = ''
+  if (!file) return
+  task(async () => {
+    if (file.size > 12 * 1024 * 1024) throw Error('Choose a sound project under 12 MiB.')
+    const data = JSON.parse(await file.text())
+    if (data?.version !== 1 || !Array.isArray(data.clips) || typeof data.beat !== 'boolean') throw Error('Choose a sound project.')
+    checked(data.tempo, 40, 240)
+    const next = await readClips(data.clips, true)
+    if (clips.length) {
+      const dialog = $('replace')
+      dialog.returnValue = ''
+      const accepted = await new Promise(resolve => {
+        dialog.onclose = () => resolve(dialog.returnValue === 'replace')
+        dialog.showModal()
+      })
+      if (!accepted) return
+    }
+    clips = next; beat = data.beat; selected = 0; $('tempo').value = data.tempo
+    refresh()
+  })
+}
+</script>

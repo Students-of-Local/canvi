@@ -37,6 +37,21 @@ keeps other files and existing capabilities. The shell only shows the source
 as text. The page runs inside the existing sandbox. New starters request no
 capabilities. Anyone with edit access can publish scripts for other viewers.
 
+Agents can use any HTML, CSS and JavaScript project with an index.html file.
+Run `canvi do` to list the optional starters. For example, use
+`canvi do blank > index.html` in an empty directory, edit the source, then
+publish the directory with `canvi publish .`. An agent can add local assets,
+change the interaction or replace the entire page without registering a type.
+
+**Do > Sound studio** opens with no samples or steps. Add up to eight local
+mono or stereo clips, at most 30 seconds each and 8 MiB total. Trim, reverse,
+change speed and gain, or fade both ends. Switch to **Beat** to place sounds
+on a sixteen-step grid. Select a track name to edit its clip. The loop and
+export end at the bar boundary. **Export WAV** writes the current clip or
+bar as 44.1 kHz stereo PCM. **Save project** includes the original audio in
+a local JSON file. Reopen it with **Open project**. Canvi page versions keep
+the tool's source and exclude the files picked in Sound studio.
+
 **Do > Experiment lab** puts the current measurement or graph in the center.
 Choose an example or **Blank procedure** from the top left. Use **Edit plan**
 to change inputs, then **Run** to recalculate. **Steps** opens the guide.
@@ -69,7 +84,7 @@ Cellular lab saves a JSON experiment locally and recomputes saved trials on
 import. Mechanics exports time samples. Stability lab compares four tipping
 directions, checks a separate horizontal push for sliding and exports the
 inputs and restoring moments for each trial. Math lab uses numerical estimates for
-smooth functions. The media starters record a canvas in real time, without
+smooth functions. The animation and video starters record a canvas in real time, without
 sound. Recording requires a browser with canvas capture and MediaRecorder.
 Clip input, edits and experiment results stay in that browser session unless
 downloaded. The Code button saves source. In Research, publishing a new

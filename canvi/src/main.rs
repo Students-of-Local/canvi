@@ -1,5 +1,6 @@
 mod cli;
 mod server;
+mod starter;
 mod store;
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));

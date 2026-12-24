@@ -327,6 +327,13 @@ fn web_asset(path: &str, headers: HeaderMap) -> Response {
 }
 
 async fn web(Path(path): Path<String>, headers: HeaderMap) -> Response {
+    // Return source as plain text. It only runs inside a published page.
+    if let Some(key) = path.strip_prefix("do/start/") {
+        return match crate::starter::html(key) {
+            Some(text) => text.into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        };
+    }
     if path == "index.html" {
         return axum::response::Redirect::permanent("/_/").into_response();
     }

@@ -33,6 +33,7 @@ canvi: publish pages to the tailnet canvas, and work with them
   publish <file|dir> [--id ID] [--title T] [--folder F] [--msg M] [--caps db,user,artifact]
           [--file dest=src]... [--copy dest=ID[@N]:path]... [--rm path]... [--replace] [--force]
   edit <id> <path> --old TEXT --new TEXT [--all]     change text in one file
+  do [starter]                                    list Do templates or print editable HTML
   new <type> --title T [--folder F]                 create from a type (see: canvi ls --types)
   get <id> [path] [--v N] [--dir DIR]               show, print one file, or pull all files
   ls [--q WORDS] [--folder F] [--archived] [--types]   list, or find by name and by what a page says
@@ -342,6 +343,18 @@ pub fn run() -> Result<()> {
                 a.or("url", &format!("http://{addr}")),
                 a.first("dev-user"),
             )?;
+        }
+        "do" => {
+            ensure!(a.pos.len() <= 1, "usage: canvi do [starter]");
+            if let Some(name) = a.pos.first() {
+                let html = crate::starter::html(name)
+                    .context("unknown starter, use canvi do to list templates")?;
+                io::stdout().write_all(html.as_bytes())?;
+            } else {
+                for (name, _) in crate::starter::TEMPLATES {
+                    println!("{name}");
+                }
+            }
         }
         "skill" => {
             let name = if a.pos.first() == Some(&"deploy") {

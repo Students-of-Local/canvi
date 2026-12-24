@@ -403,17 +403,12 @@ function startDo(title) {
     ['math', 'Math lab', 'Graph a function and calculate its integral'],
     ['animation', 'Motion studio', 'Animate a scene and record a loop'],
     ['video', 'Video editor', 'Trim and style a local clip'],
+    ['sound', 'Sound studio', 'Edit sound effects and arrange beats'],
   ]
   let id, busy = false
-  const note = $('p', { className: 'dim', role: 'status', textContent: 'Choose a starting point. Edit the code any time.' })
+  const note = $('p', { className: 'dim', role: 'status', textContent: 'Start from scratch or adapt any example with Code or an agent.' })
   const dlg = $('dialog', { className: 'dialog starters', onclose: () => dlg.remove(), oncancel: e => busy && e.preventDefault() })
   const cancel = $('button', { textContent: 'Cancel', onclick: () => dlg.close() })
-  const part = async key => {
-    const script = key.endsWith('.js')
-    const r = await fetch('/_/do/' + key + (script ? '' : '.txt'))
-    if (!r.ok) throw new Error('Could not load the starter. Try again.')
-    return script ? '<script>\n' + await r.text() + '\n</script>' : r.text()
-  }
   async function start(key, name, button) {
     if (busy) return
     busy = cancel.disabled = true
@@ -421,10 +416,9 @@ function startDo(title) {
     note.textContent = 'Opening…'
     let creating = false
     try {
-      const helpers = { video: ['record'], animation: ['record'], math: ['equations.js'],
-        research: ['attachment.js'], experiment: ['attachment.js', 'equations.js', 'procedure.js', 'simulate.js'] }
-      const sections = key === 'blank' ? [key] : ['head', ...(helpers[key] || []), key]
-      const html = (await Promise.all(sections.map(part))).join('\n')
+      const r = await fetch('/_/do/start/' + key)
+      if (!r.ok) throw new Error('Could not load the starter. Try again.')
+      const html = await r.text()
       creating = !id
       id ??= (await api('POST', '/a', { title: title.trim() || name })).artifact.id
       creating = false

@@ -2814,6 +2814,119 @@ await test('Do: compare four pivot edges, release, restore trials and export tor
   await p.close()
 })
 
+await test('Do: CLI and browser share editable starters without restricting custom tools', async () => {
+  const keys = canvi(['do']).trim().split('\n')
+  assert.ok(keys.includes('blank') && keys.includes('sound') && keys.includes('experiment'))
+  for (const key of keys) {
+    const r = await http('GET', '/_/do/start/' + key)
+    assert.equal(r.status, 200)
+    assert.match(r.headers.get('content-type'), /^text\/plain/)
+    const html = canvi(['do', key])
+    assert.equal(await r.text(), html)
+    assert.match(html, /<!doctype html>/i)
+  }
+  assert.equal((await http('GET', '/_/do/start/unknown')).status, 404)
+  assert.match(canvi(['do', 'unknown'], { fails: true }), /unknown starter/)
+  const src = file('custom/index.html', canvi(['do', 'blank']))
+  const id = idOf(canvi(['publish', src]))
+  writeFileSync(src, '<output id="total"></output><script src="calc.js"></script>')
+  file('custom/calc.js', 'document.querySelector("#total").textContent = 6 * 7')
+  canvi(['publish', dirname(src), '--id', id])
+  const p = await browser.open(url + '/a/' + id)
+  await p.waitForFrame('document.querySelector("#total")?.textContent === "42"')
+  await p.close()
+})
+
+await test('Do: local sound edits, step timing, WAV export and atomic project recovery', async () => {
+  const p = await startDo('sound')
+  await p.waitForFrame('!!document.getElementById("choose")')
+  const click = id => p.frame(`$('${id}').click()`)
+  const idle = () => p.waitForFrame('!busy')
+  async function fit(width, view) {
+    await p.resize(width, width < 600 ? 844 : 800)
+    await p.waitForFrame(`innerWidth <= ${width} && innerWidth > ${width - 60}`)
+    assert.ok(await p.frame('document.documentElement.scrollWidth <= innerWidth'))
+    if (process.env.CANVI_SOUND_SHOTS) await p.screenshot(join(process.env.CANVI_SOUND_SHOTS, view + '-' + width + '.png'))
+  }
+  await fit(390, 'empty')
+  // Use silent input for playback. Keep decoded samples and all downloads in memory.
+  await p.frame(`(() => {
+    window.download = (name, blob) => { window.result = {name, blob} }
+    window.upload = (id, files) => {
+      const list = new DataTransfer()
+      for (const f of files) list.items.add(f)
+      $(id).files = list.files
+      $(id).dispatchEvent(new Event('change'))
+    }
+    window.silent = wav(new AudioBuffer({numberOfChannels:2, length:44100, sampleRate:44100}))
+    upload('files', [new File([silent], 'one.wav'), new File([silent], 'two.wav')])
+  })()`)
+  await idle()
+  assert.equal(await p.frame('clips.length'), 2)
+  await p.frame(`upload('files', [new File([silent], 'third.wav'), new File(['bad data'], 'bad.wav')])`)
+  await idle()
+  assert.equal(await p.frame('clips.length'), 2)
+  assert.match(await p.frame("$('status').textContent"), /Cannot read|Cannot decode/)
+  await p.frame(`$('sound').selectedIndex=1; $('sound').dispatchEvent(new Event('change'))
+    for (const [id, value] of Object.entries({start:.125, end:.625, rate:2, gain:50, fade:20})) {
+    $(id).value = value; $(id).dispatchEvent(new Event('change'))
+  }`)
+  await click('reverse')
+  await fit(390, 'clip')
+  await fit(1280, 'clip')
+  await click('export')
+  await idle()
+  assert.deepEqual(await p.frame('[result.name, result.blob.size, clips[0].reverse, clips[1].reverse]'), ['effect.wav', 44 + 11025*4, false, true])
+  await click('beat')
+  await click('export')
+  await idle()
+  assert.match(await p.frame("$('status').textContent"), /Select a step/)
+  await p.frame(`$('tempo').value = 100; $('tempo').dispatchEvent(new Event('input'))
+    document.querySelector('.lane').children[5].click()`)
+  await fit(1280, 'beat')
+  await fit(390, 'beat')
+  await click('save')
+  await idle()
+  await p.frame('window.saved = result.blob')
+  await click('export')
+  await idle()
+  assert.deepEqual(await p.frame(`(async () => {
+    const data = await result.blob.arrayBuffer()
+    const buf = await new OfflineAudioContext(2,1,44100).decodeAudioData(data)
+    return [result.name, buf.numberOfChannels, buf.length]
+  })()`), ['beat.wav', 2, 105840])
+  await click('play')
+  await p.waitForFrame(`$('play').textContent === 'Stop' && !!document.querySelector('.now')`)
+  await click('play')
+  assert.equal(await p.frame('!!playing'), false)
+  await p.frame(`upload('project', [new File(['{"version":1,"clips":[]}'], 'broken.json')])`)
+  await idle()
+  assert.match(await p.frame("$('status').textContent"), /sound project/)
+  assert.equal(await p.frame('clips.length'), 2)
+  await click('one')
+  await click('remove')
+  await p.frame(`upload('project', [new File([saved], 'sound.json')])`)
+  await p.waitForFrame(`$('replace').open`)
+  await p.frame(`document.querySelector('#replace [value=cancel]').click()`)
+  await idle()
+  assert.equal(await p.frame('clips.length'), 1)
+  await p.frame(`upload('project', [new File([saved], 'sound.json')])`)
+  await p.waitForFrame(`$('replace').open`)
+  await p.frame(`document.querySelector('#replace [value=replace]').click()`)
+  await idle()
+  assert.deepEqual(await p.frame(`[clips.length, clips[0].steps[4], clips[1].fade, beat, +$('tempo').value]`), [2,true,.02,true,100])
+  // A single numeric impulse locates the chosen step and checks trim, gain and reversal.
+  // This buffer is never played or downloaded.
+  assert.deepEqual(await p.frame(`(async () => {
+    const c = clips[0], data = c.buffer.getChannelData(0)
+    data[4409] = 1
+    const out = await mix([{...c, start:.05, end:.1, reverse:true, gain:.25}],100)
+    const ch = out.getChannelData(0)
+    return [ch.findIndex(v => v > .01), ch[26460], data[4409]]
+  })()`), [26460,.25,1])
+  await p.close()
+})
+
 await test('Do: decode a recorded animation and a trimmed, color-inverted video export', async () => {
   const motion = await startDo('animation')
   await motion.waitForFrame(`!!document.getElementById('record')`)
