@@ -427,6 +427,32 @@ impl Node<'_> {
         Ok(())
     }
 
+    // Keep only routing metadata, never the message body. A permanent
+    // rejection must not strand every later event behind this receipt.
+    fn save_receipt(&self, delivery: &Delivery, reason: &str) -> Result<()> {
+        let path = self
+            .cursor
+            .with_extension(format!("rejected-{}", delivery.seq));
+        publish::private_write(&path, &serde_json::to_vec(delivery)?)?;
+        eprintln!(
+            "canvi node: {reason}. Check delivery record {}",
+            path.display()
+        );
+        Ok(())
+    }
+
+    fn put_ack(&self, delivery: &Delivery, doc: &Doc) -> Result<()> {
+        match self.client.put_doc(&delivery.path, &doc.data, doc.v) {
+            Err(e)
+                if e.downcast_ref::<ApiError>()
+                    .is_some_and(|e| matches!(e.status, 400 | 413)) =>
+            {
+                self.save_receipt(delivery, "server rejected acknowledgment")
+            }
+            result => result,
+        }
+    }
+
     fn ack(&self, delivery: &Delivery) -> Result<()> {
         ensure!(
             delivery.server == self.client.url
@@ -438,16 +464,17 @@ impl Node<'_> {
         if doc.data["agent"] != "requested" {
             return Ok(());
         }
-        // An intervening edit has its own event. Preserve a new prompt,
-        // but give it the thread we just started, even after a restart.
-        if doc.v != delivery.version {
-            if delivery.chat
-                && doc.v > delivery.version
-                && let Some(thread) = &delivery.thread
-                && field(&doc.data, "thread").is_empty()
-            {
+        if doc.v < delivery.version {
+            return Ok(());
+        }
+        let needs_thread = delivery.chat && field(&doc.data, "thread").is_empty();
+        // A newer chat prompt gets its own event and inherits the thread.
+        // A reply or resolution on a pending comment keeps the same request.
+        // Acknowledge that request against the latest version, preserving edits.
+        if delivery.chat && doc.v > delivery.version {
+            if needs_thread && let Some(thread) = &delivery.thread {
                 doc.data["thread"] = json!(thread);
-                self.client.put_doc(&delivery.path, &doc.data, doc.v)?;
+                return self.put_ack(delivery, &doc);
             }
             return Ok(());
         }
@@ -468,13 +495,17 @@ impl Node<'_> {
                 doc.data["error"] = json!("Delivery unconfirmed. Check T3 before retrying.");
             }
         }
-        self.client.put_doc(&delivery.path, &doc.data, doc.v)?;
-        eprintln!(
-            "canvi node: {}: {}",
-            delivery.path,
-            field(&doc.data, "agent")
-        );
-        Ok(())
+        // Legacy chats may fill the entire document. The status alone
+        // fits because "delivered" is no longer than "requested".
+        if delivery.chat && serde_json::to_vec(&doc.data)?.len() > crate::store::MAX_DOC {
+            self.save_receipt(delivery, "chat has no space for delivery details")?;
+            let data = doc.data.as_object_mut().context("invalid chat")?;
+            data.remove("error");
+            if needs_thread {
+                data.remove("thread");
+            }
+        }
+        self.put_ack(delivery, &doc)
     }
 
     fn deliver(&self, event: &Event) -> Result<()> {
@@ -606,15 +637,43 @@ mod tests {
 
     #[test]
     fn restart_replays_failed_get_and_finishes_ack_without_a_second_turn() -> Result<()> {
-        exercise_restart(false)
+        exercise_restart(Case::Chat)
     }
 
     #[test]
     fn interrupted_t3_call_is_marked_unconfirmed_without_resending() -> Result<()> {
-        exercise_restart(true)
+        exercise_restart(Case::Interrupted)
     }
 
-    fn exercise_restart(interrupted: bool) -> Result<()> {
+    #[test]
+    fn resolve_after_dropped_ack_does_not_resend_comment() -> Result<()> {
+        exercise_restart(Case::Resolved)
+    }
+
+    #[test]
+    fn full_legacy_chat_does_not_block_the_next_chat() -> Result<()> {
+        exercise_restart(Case::Full)
+    }
+
+    #[test]
+    fn permanent_rejection_preserves_receipt_and_continues() -> Result<()> {
+        exercise_restart(Case::Rejected)
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Case {
+        Chat,
+        Interrupted,
+        Resolved,
+        Full,
+        Rejected,
+    }
+
+    fn exercise_restart(case: Case) -> Result<()> {
+        let interrupted = case == Case::Interrupted;
+        let comment = case == Case::Resolved;
+        let another = matches!(case, Case::Full | Case::Rejected);
+        let path = if comment { "_comments/s" } else { "_chats/s" };
         use axum::{
             Router,
             http::{StatusCode, Uri},
@@ -636,7 +695,7 @@ mod tests {
             host: "box".into(),
             thread: String::new(),
         };
-        let puts = Arc::new(Mutex::new(Vec::new()));
+        let puts = Arc::new(Mutex::new(Vec::<Value>::new()));
         let writes = puts.clone();
         let gets = Arc::new(AtomicUsize::new(0));
         let reads = gets.clone();
@@ -644,31 +703,80 @@ mod tests {
             let writes = writes.clone();
             let gets = reads.clone();
             async move {
-                let data = json!({"owner":"me","host":"box","agent":"requested",
-                    "msgs":[{"by":"me","text":"fixture"}]});
-                let event = json!({"seq":7,"type":"doc","a":"page",
-                    "data":{"path":"_chats/s","v":1,"data":data}});
+                let mut data = json!({"agent":"requested","msgs":[{"by":"me","text":"fixture"}]});
+                let mut version = 1;
+                if comment {
+                    let saved = writes.lock().unwrap();
+                    if !saved.is_empty() {
+                        data["resolved"] = json!(true);
+                        version = 2;
+                    }
+                    if saved.len() > 1 {
+                        data = saved[1].clone();
+                        version = 3;
+                    }
+                } else {
+                    data["owner"] = json!("me");
+                    data["host"] = json!("box");
+                    data["title"] = json!("Chat");
+                    if case == Case::Full && uri.path().ends_with("/s") {
+                        let msg = json!({"by":"me","text":"fixture".repeat(14000),"time":"2026-12-23T08:00:00Z"});
+                        data["msgs"] = json!(vec![msg; 11]);
+                        data["msgs"][10]["text"] = json!("");
+                        data["msgs"][10]["text"] =
+                            json!("x".repeat(crate::store::MAX_DOC - 1 - data.to_string().len()));
+                    }
+                }
+                let event = |seq, path: &str, v| {
+                    let ev = json!({"seq":seq,"type":"doc","a":"page","data":{"path":path,"v":v}});
+                    format!("data: {ev}\n\n")
+                };
                 let response = match (method, uri.path()) {
                     (Method::GET, "/api/events") if uri.query() == Some("since=0&a=") => {
-                        format!("data: {event}\n\n")
+                        event(7, path, 1)
                     }
                     (Method::GET, "/api/events") if uri.query() == Some("since=7&a=") => {
-                        String::new()
+                        if comment {
+                            event(8, path, 2)
+                        } else if another {
+                            event(8, "_chats/next", 1)
+                        } else {
+                            String::new()
+                        }
                     }
-                    (Method::GET, "/api/a/page/d/_chats/s") => {
+                    (
+                        Method::GET,
+                        "/api/a/page/d/_chats/s"
+                        | "/api/a/page/d/_comments/s"
+                        | "/api/a/page/d/_chats/next",
+                    ) => {
                         if gets.fetch_add(1, SeqCst) == 0 {
                             return (StatusCode::SERVICE_UNAVAILABLE, String::new());
                         }
-                        json!({"v":1,"data":data}).to_string()
+                        json!({"v":version,"data":data}).to_string()
                     }
                     (Method::GET, "/api/a/page") => {
-                        json!({"id":"page","title":"Sample"}).to_string()
+                        let mut view = json!({"id":"page","title":"Sample"});
+                        if comment {
+                            view["subs"] = json!([{"by":"me","host":"box","thread":"thread-1"}]);
+                        }
+                        view.to_string()
                     }
-                    (Method::PUT, "/api/a/page/d/_chats/s") => {
+                    (
+                        Method::PUT,
+                        "/api/a/page/d/_chats/s"
+                        | "/api/a/page/d/_comments/s"
+                        | "/api/a/page/d/_chats/next",
+                    ) => {
                         let mut saved = writes.lock().unwrap();
                         saved.push(serde_json::from_str::<Value>(&body).unwrap());
                         if saved.len() == 1 {
                             return (StatusCode::SERVICE_UNAVAILABLE, String::new());
+                        }
+                        if body.len() > crate::store::MAX_DOC
+                            || (case == Case::Rejected && uri.path().ends_with("/s"))
+                        {
+                            return (StatusCode::BAD_REQUEST, String::new());
                         }
                         String::new()
                     }
@@ -682,7 +790,10 @@ mod tests {
         let turns = Arc::new(AtomicUsize::new(0));
         let calls = turns.clone();
         let run = move |args: &[&str], prompt: &str, _: u64| {
-            assert_eq!(args[..2], ["thread", "start"]);
+            assert_eq!(
+                args[..2],
+                ["thread", if comment { "send" } else { "start" }]
+            );
             assert!(prompt.contains("fixture"));
             calls.fetch_add(1, SeqCst);
             if interrupted {
@@ -709,8 +820,32 @@ mod tests {
         assert!(restart().is_err(), "first acknowledgment failed");
         assert_eq!(turns.load(SeqCst), 1);
         restart()?;
-        assert_eq!(turns.load(SeqCst), 1);
+        assert_eq!(turns.load(SeqCst), if another { 2 } else { 1 });
         let saved = puts.lock().unwrap();
+        assert_eq!(
+            fs::read_to_string(&cursor)?,
+            if another || comment { "8" } else { "7" }
+        );
+        if comment {
+            assert_eq!(saved.len(), 2);
+            assert_eq!(saved[1]["resolved"], true);
+            assert_eq!(saved[1]["agent"], "delivered");
+            return Ok(());
+        }
+        if another {
+            assert_eq!(saved.len(), 3);
+            assert_eq!(saved[2]["agent"], "delivered");
+            let raw = fs::read(cursor.with_extension("rejected-7"))?;
+            assert!(!String::from_utf8_lossy(&raw).contains("fixture"));
+            let receipt: Delivery = serde_json::from_slice(&raw)?;
+            assert_eq!(receipt.thread.as_deref(), Some("thread-1"));
+            if case == Case::Full {
+                assert!(saved[1].to_string().len() <= crate::store::MAX_DOC);
+                assert_eq!(saved[1]["agent"], "delivered");
+                assert_eq!(saved[1]["msgs"].as_array().unwrap().len(), 11);
+            }
+            return Ok(());
+        }
         assert_eq!(saved.len(), 2);
         assert_eq!(saved[0], saved[1]);
         if interrupted {
@@ -720,7 +855,6 @@ mod tests {
             assert_eq!(saved[1]["thread"], "thread-1");
             assert_eq!(saved[1]["agent"], "delivered");
         }
-        assert_eq!(fs::read_to_string(cursor)?, "7");
         Ok(())
     }
 }

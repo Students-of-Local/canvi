@@ -1290,6 +1290,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn chat_reserves_space_for_the_delivery_receipt_on_create_and_patch() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = router(test_server(&temp));
+        let new = json_body(request(&app, "me", "POST", "/api/a", json!({})).await).await;
+        let path = format!(
+            "/api/a/{}/d/_chats/s",
+            new["artifact"]["id"].as_str().unwrap()
+        );
+        let msg = json!({"by":"me","time":"2026-12-23T08:00:00Z","text":"x".repeat(100_000)});
+        let mut chat = json!({"owner":"me","host":"box","title":"Chat","agent":"requested","msgs":vec![msg;11]});
+        chat["msgs"][10]["text"] = json!("");
+        chat["msgs"][10]["text"] = json!("a".repeat(MAX_DOC - 1 - chat.to_string().len()));
+        assert_eq!(chat.to_string().len(), MAX_DOC - 1);
+        assert_eq!(
+            request(&app, "me", "PUT", &path, chat.clone())
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let mut short = chat.clone();
+        short["msgs"].as_array_mut().unwrap().pop();
+        assert_eq!(
+            request(&app, "me", "PUT", &path, short).await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            request(&app, "me", "PATCH", &path, json!({"msgs":chat["msgs"]}))
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[tokio::test]
     async fn revoked_during_upload_cannot_mutate_or_append_an_event() {
         for (method, suffix, body) in [
             ("POST", "/v?base=0", json!({"files":{"file":"no"}})),

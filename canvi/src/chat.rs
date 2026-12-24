@@ -93,6 +93,15 @@ pub(super) fn check(
             "a chat needs its owner, a machine, a title and messages",
         ));
     }
+    // A request must still fit after the node assigns a 128-byte thread
+    // name and, independently, records an unconfirmed delivery. Check the
+    // merged value so a small PATCH cannot consume the reserved space.
+    if t.agent == "requested" {
+        let reserve = 64 + if t.thread.is_empty() { 144 } else { 0 };
+        if serde_json::to_vec(value)?.len() + reserve > crate::store::MAX_DOC {
+            return Err(invalid("this chat is full, start a new chat"));
+        }
+    }
     let actor = |key: &str| user.actor.get(key).map_or("", String::as_str);
     let previous = match old {
         None => {
