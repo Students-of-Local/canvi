@@ -14,7 +14,7 @@
 # The command comes from the latest release, unless a build was put at
 # ~/.local/bin/canvi.new first. CANVI_PORT changes the host's port from 8443.
 set -eu
-REPO=sybil-solutions/canvi
+REPO=Students-of-Local/canvi
 ROLE=${1:-}
 bin=~/.local/bin/canvi
 if [ -z "$ROLE" ]; then
@@ -26,15 +26,22 @@ if [ -z "$ROLE" ]; then
 fi
 
 mkdir -p ~/.local/bin ~/.config/canvi
-if [ ! -f $bin.new ]; then
+candidate="$bin.new"
+if [ ! -f "$candidate" ]; then
   case "$(uname -sm)" in
     'Linux x86_64') t=linux-amd64 ;; 'Linux aarch64') t=linux-arm64 ;; 'Darwin arm64') t=darwin-arm64 ;;
-    *) echo "no build for $(uname -sm); build one with: cd canvi && go build -o ~/.local/bin/canvi.new ." >&2; exit 1 ;;
+    *) echo "no build for $(uname -sm); build one with: cd canvi && cargo build --release --locked && cp target/release/canvi ~/.local/bin/canvi.new" >&2; exit 1 ;;
   esac
-  curl -fsSL -o $bin.new "https://github.com/$REPO/releases/latest/download/canvi-$t"
+  # A partial download must never become the next staged binary.
+  scratch=$(mktemp -d "$HOME/.local/bin/canvi-download.XXXXXXXX")
+  trap 'rm -rf "$scratch"' EXIT
+  curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$scratch/canvi-$t" \
+    "https://github.com/$REPO/releases/latest/download/canvi-$t"
+  candidate="$scratch/canvi-$t"
+  test -s "$candidate"
 fi
-chmod 755 $bin.new
-mv $bin.new $bin
+chmod 755 "$candidate"
+mv "$candidate" "$bin"
 
 if [ "$ROLE" = server ]; then
   command -v systemctl >/dev/null || { echo "the host needs Linux with systemd; elsewhere run: canvi serve --url URL, behind tailscale serve" >&2; exit 1; }

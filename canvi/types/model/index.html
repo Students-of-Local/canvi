@@ -102,21 +102,105 @@ footer { padding: 6px; flex-wrap: wrap; justify-content: center }
 #draft input { width: 106px; max-width: 100%; padding: 5px; font-size: 14px; color: white; background: #0e1722 }
 #readout { max-width: 95%; font-variant-numeric: tabular-nums }
 input[type=range] { width: 120px }
-[hidden], .preview header, .preview aside, .preview section > :not(canvas) { display: none }
+#board:not([hidden]) { height: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px 8px 20px; overflow: auto }
+#boardMap { width: 100%; min-height: 280px; flex: 1; user-select: none; touch-action: manipulation; max-height: 780px }
+#boardViews { gap: 3px; padding: 3px; border-radius: 12px; background: #1d1d1d; border: 1px solid var(--line) }
+#boardViews [aria-pressed=true] { background: #424242 }
+#boardViews [data-angle] { padding-inline: 14px }
+#boardViews #boardZoom { border-left: 1px solid #454545; margin-left: 4px; padding-left: 6px; border-radius: 0; min-width: 44px }
+#boardMap.orbit, #boardMap.zoomed { touch-action: none; cursor: grab }
+#boardMap:active:is(.orbit, .zoomed) { cursor: grabbing }
+#boardMap.orbit #boardParts { filter: none }
+#boardMap:not(.inside) #contacts, #boardMap:not(.orbit) #housing { display: none }
+#boardMap.inside #plastic { fill: #e6ddd1 }
+#boardMap.inside .rim { fill: #73523b; stroke: #ffe5ba }
+#boardMap.inside #boardLinks { stroke: #57d9c3; stroke-width: 23 }
+#contacts { stroke: #bc8652; stroke-width: 22; stroke-linecap: round }
+#contacts .shine { stroke: #efc38b; stroke-width: 17 }
+#boardFace { text-anchor: middle; dominant-baseline: central; font: 600 17px var(--ui); fill: #656665 }
+#boardFace .plus, #boardFace .minus { fill: #c74636; font-size: 25px }
+#boardFace .minus { fill: #2768a9 }
+#boardLinks { stroke: #86dfcb; stroke-width: 28; stroke-linecap: round }
+#boardHoles g { cursor: pointer; outline: none }
+#boardHoles .rim { fill: #b4afa7; stroke: #fff; stroke-width: 1.6 }
+#boardHoles .well { fill: #494742 }
+#boardHoles .linked .rim { fill: #117b70; stroke: #0b675e }
+#boardHoles .linked .well { fill: #e0fff6 }
+#boardHoles [aria-pressed=true] .rim { fill: #072e29; stroke-width: 4; stroke: #072e29 }
+#boardHoles g:focus-visible .rim, #boardHoles g:hover .rim { stroke: #0169c4; stroke-width: 4 }
+#boardParts { pointer-events: none; fill: none; stroke-linecap: round; filter: drop-shadow(0 3px 2px #24160044) }
+#boardParts .active { filter: drop-shadow(0 0 3px #251d17aa) }
+#boardInfo { text-align: center; max-width: 48em; line-height: 1.6 }
+#boardTitle { font-size: 17px; font-weight: 600 }
+#boardHint { color: #c5c2be; text-wrap: balance }
+#boardTools { flex-wrap: wrap; justify-content: center; background: #202020; border: 1px solid var(--line); border-radius: 14px; padding: 5px }
+#boardTools button { height: 36px }
+#boardTools button[aria-pressed=true] { background: #364944; color: #b5f0df }
+#boardTools:has(> [hidden] + [hidden] + [hidden]) { display: none }
+#boardActions { margin-left: auto }
+.preview #board > :not(svg) { display: none }
+.preview #board:not([hidden]) { padding: 0 }
+.preview #boardMap { min-height: 0 }
+[hidden], .preview header, .preview aside, .preview section > :not(canvas, #board) { display: none }
 @media (max-width: 700px) {
   main { flex-direction: column }
+  #board:not([hidden]) { gap: 8px; padding: 8px 4px 14px }
+  #boardTools, #boardTools .row { gap: 0 }
+  #boardTools button { padding: 0 7px; font-size: 13px }
+  #boardInfo { min-height: 72px }
+  #boardHint { padding: 0 8px }
+  #boardActions { gap: 0 }
   aside, aside:has(#load:not([hidden])) { width: calc(100% - 16px); max-height: 36%; margin-top: 0 }
   header { gap: 1px; padding: 6px 2px } header button { padding: 0 5px; font-size: 13px }
 }
 </style>
 <header>
-  <button data-mode="edit" aria-pressed="true">Editor</button><button data-mode="try">Try it</button><button data-mode="build">Build it</button>
+  <button data-mode="edit" aria-pressed="true">Editor</button><button data-mode="try">Try it</button><button data-mode="build">Build it</button><button data-mode="board">Breadboard</button>
   <button id="more" aria-label="Add view" aria-expanded="false">＋</button>
   <div id="options" hidden><button data-mode="stress">Stress test</button><div id="scenarios"></div><button id="ask" hidden>Something else…</button></div><span class="grow"></span><button id="reset">Reset</button><button id="parts">Parts</button>
+  <div id="boardActions" class="row" hidden><button id="boardDiscard">Discard</button><button id="boardSave" class="go">Save</button></div>
 </header>
 <main>
   <section>
     <canvas tabindex="0" aria-label="3D view. Drag or use arrow keys to rotate. Shift and drag to pan. Scroll or use plus and minus to zoom."></canvas>
+    <div id="board" hidden>
+      <div id="boardViews" class="row" role="group" aria-label="Breadboard view">
+        <button data-angle="top" aria-pressed="true">Top</button><button data-angle="tilt" aria-pressed="false">3D</button><button data-angle="inside" aria-pressed="false">Inside</button>
+        <button id="boardZoom" aria-label="Zoom in on selected hole" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5M5 8h6"/><path id="zoomPlus" d="M8 5v6"/></svg></button>
+      </div>
+      <svg id="boardMap" viewBox="0 0 600 588" aria-label="Breadboard. Choose a hole to trace its connections. Use arrow keys to move and Enter to select.">
+        <defs>
+          <linearGradient id="boardWall"><stop stop-color="#ccc6bb"/><stop offset=".55" stop-color="#a19e99"/><stop offset="1" stop-color="#77746e"/></linearGradient>
+          <linearGradient id="enamel" x2="0" y2="1"><stop stop-color="#987147"/><stop offset=".26" stop-color="#fff1cc"/><stop offset=".6" stop-color="#ecc084"/><stop offset="1" stop-color="#815634"/></linearGradient>
+          <radialGradient id="lens" cx=".32" cy=".2" r=".83"><stop stop-color="#ffcbb7"/><stop offset=".36" stop-color="#f44639"/><stop offset=".8" stop-color="#c12221"/><stop offset="1" stop-color="#881816"/></radialGradient>
+        </defs>
+        <g id="housing" fill="url(#boardWall)"></g>
+        <g id="boardPlane">
+        <g id="boardFace">
+          <rect x="6" y="10" width="588" height="576" rx="17" fill="#9a968f"/>
+          <rect id="plastic" x="6" y="4" width="588" height="574" rx="17" fill="#f2efe8"/>
+          <path d="M7 95H593M7 493H593" stroke="#c5c0b8" stroke-width="2"/>
+          <rect x="10" y="282" width="580" height="24" rx="5" fill="#d6d1c9"/>
+          <path d="M13 284H587" stroke="#b3b0aa" stroke-width="3"/>
+          <text x="300" y="295" font-size="15" letter-spacing="2">CENTER GAP</text>
+          <path d="M43 26H286M314 26H557M43 497H286M314 497H557" stroke="#db624c" stroke-width="4"/>
+          <path d="M43 62H286M314 62H557M43 562H286M314 562H557" stroke="#4789ca" stroke-width="4"/>
+          <path d="M300 22V86M300 501V565" stroke="#b5afa7" stroke-width="3" stroke-dasharray="5 5"/>
+        </g>
+        <g id="contacts"></g><g id="boardLinks"></g><g id="boardHoles"></g>
+        </g>
+        <g id="boardParts"></g>
+      </svg>
+      <div id="boardInfo" role="status"><div id="boardTitle"></div><div id="boardHint"></div></div>
+      <div id="boardTools" class="row">
+        <div class="row" id="boardPlace">
+          <button data-tool="trace">Trace</button><button data-tool="jumper">Jumper</button><button data-tool="resistor">Resistor</button><button data-tool="led">LED</button>
+          <button id="boardUndo">Undo</button><button id="boardExample">Try example</button>
+        </div>
+        <button id="boardSteps">Steps</button>
+        <div class="row" id="boardReplay" hidden><button id="boardBack">Previous</button><button id="boardForward">Next</button><button id="boardEnd">Done</button></div>
+      </div>
+    </div>
     <div id="empty"><button id="chat">Describe a build in Chat</button><br><span class="dim">Or add STL, OBJ or 3MF files</span></div>
     <div id="activity" role="status" hidden><span></span> <button id="follow">Follow</button></div>
     <footer id="edit" hidden>
@@ -235,5 +319,8 @@ input[type=range] { width: 120px }
 <script src="person.js"></script>
 <script src="hand.js"></script>
 <script src="sketch.js"></script>
+<script src="breadboard.js"></script>
+<script src="board-view.js"></script>
+<script src="board.js"></script>
 <script src="app.js"></script>
 </html>

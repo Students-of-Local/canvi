@@ -98,6 +98,40 @@ canvi publish FOLDER --id ID --msg "Add the rails"
 canvi doc rm ID build/progress
 ```
 
+## Breadboard
+
+Choose **Breadboard** in any build. Tap a hole to trace everything wired to
+it. **Try example** starts a five-step walkthrough on an empty board. Choose
+**Done** for the whole layout, then **Save** to make a version or **Discard**
+to return to the saved board. **Steps** replays placements in order. To add
+a jumper, resistor or LED, choose the tool and tap two unused holes. **Undo**
+cancels a pending lead or removes the last placement.
+
+Use **Top** for precise placement. In **3D**, drag to rotate the board and
+see where leads enter it. **Inside** reveals the contact strips. Tap the
+active view again to reset its angle. Zoom in on a selected hole and drag
+to pan. Switching views preserves the layout and the current step.
+
+Keep the optional `breadboard` array in `project/model.json` when revising a
+build. A board needs no meshes. Here is a complete example.
+
+```json
+{"parts":[],"breadboard":[
+  {"kind":"jumper","from":"E4","to":"F4"},
+  {"kind":"jumper","from":"T+4","to":"A4"},
+  {"kind":"resistor","from":"H4","to":"H10"},
+  {"kind":"led","from":"F10","to":"F13"},
+  {"kind":"jumper","from":"J13","to":"B-13"}
+]}
+```
+
+Use columns 1 through 16. In each column, A through E share one strip and
+F through J share another across the center gap. The four rails are `T+`,
+`T-`, `B+` and `B-` for top and bottom. Each has separate sections 1 through
+8 and 9 through 16. Use each hole once. Only jumpers join strips. The LED
+anode goes in `from` and the cathode in `to`. This diagram traces connections
+only. It does not simulate power or verify a circuit. Real boards can differ.
+
 ## Files and estimates
 
 An editor can import STL, OBJ or core 3MF in the browser. Select the units

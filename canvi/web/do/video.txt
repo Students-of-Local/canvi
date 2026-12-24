@@ -19,7 +19,7 @@
       <label>Look<select id="look"><option value="none">Original</option><option value="grayscale(1)">Monochrome</option><option value="sepia(.85)">Sepia</option><option value="contrast(1.3) saturate(1.4)">Vivid</option><option value="invert(1)">Negative</option></select></label>
       <label>Center crop<input id="zoom" type="range" min="1" max="3" step=".01" value="1"></label>
       <label>Caption<input id="text" maxlength="120" placeholder="Optional"></label>
-      <p class="muted">Silent video up to 60 seconds, 1280 pixels on the long edge and 30 fps. Export runs at playback speed. Keep this window visible.</p>
+      <p class="muted">Silent video up to 60 seconds, 1280 pixels on the long edge and 30 fps. Keep this window visible during export.</p>
     </form>
   </div>
 </main>
@@ -117,18 +117,39 @@ async function play(save) {
   $('play').textContent = save ? 'Play selection' : 'Pause'
   statusLine.textContent = save ? 'Recording…' : 'Playing…'
   try {
+    if (save && await encodeSelection(canvas, a, b, playback, async t => {
+      video.currentTime = t
+      await wait('seeked')
+      statusLine.textContent = 'Exporting… ' + Math.floor(100 * (t - a) / (b - a)) + '%'
+    })) {
+      statusLine.textContent = 'Export complete.'
+      return
+    }
     video.currentTime = a
     await wait('seeked')
     draw()
-    async function render(signal = playback.signal) {
-      signal.throwIfAborted()
-      let timeout
-      try {
-        await Promise.race([video.play(), new Promise((_, reject) => {
-          timeout = setTimeout(() => reject(Error('Playback stalled. Try a different clip.')), 10000)
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-        })])
-      } finally { clearTimeout(timeout) }
+    // The media clock can advance before play() resolves. Hold the first
+    // selected frame through decoder startup and recorder construction.
+    const { signal } = playback
+    signal.throwIfAborted()
+    if (save) {
+      try { video.playbackRate = 0 } catch { /* Some players require a positive rate. */ }
+    }
+    let timeout
+    try {
+      await Promise.race([video.play(), new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(Error('Playback stalled. Try a different clip.')), 10000)
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })])
+    } finally { clearTimeout(timeout) }
+    signal.throwIfAborted()
+    if (save && video.currentTime > a + 1/30) {
+      video.currentTime = a
+      await wait('seeked')
+      if (video.paused) throw Error('Playback ended during startup. Try again.')
+    }
+    async function render(signal) {
+      video.playbackRate = 1
       const begin = performance.now()
       while (!video.ended && video.currentTime < b) {
         if (video.error || performance.now() - begin > (b - a + 3) * 1000) throw Error('Playback stalled. Try a different clip.')
@@ -138,12 +159,13 @@ async function play(save) {
       }
     }
     if (save) await record(canvas, 'clip', render)
-    else await render()
+    else await render(signal)
     statusLine.textContent = save ? 'Export complete.' : 'Paused.'
   } catch (e) { statusLine.textContent = e.message }
   finally {
     playback = null
     video.pause()
+    video.playbackRate = 1
     controls.forEach(el => el.disabled = false)
     $('play').textContent = 'Play selection'
   }

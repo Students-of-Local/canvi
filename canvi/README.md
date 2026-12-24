@@ -22,11 +22,77 @@ Nine things, and everything else is made of them:
 | **Token** | a signed, expiring address under which one version's files are served |
 | **Sub** | which agent session last published, so comments know where to go |
 
-Five types ship with it. Each is a page of its own, using the same API as any
+Seven types ship with it. Each is a page of its own, using the same API as any
 published page: `design` (artboards, edited in place), `slides` (the design
 editor with a `base` file and its own instructions, nothing else), `doc` (one
 HTML fragment, written in place in a rich-text editor), `sheet` and `whiteboard` (rows and shapes kept
-as Docs, so several people edit at once).
+as Docs, so several people edit at once), `data` (a versioned table) and
+`model` (a versioned assembly, guide and scene). The last two store files
+under `project/`. See [Data](types/data/SKILL.md) and
+[3D Builds](types/model/SKILL.md) for limits and examples.
+
+**New > Do** starts an ordinary page in Pages. Its editors can open **Code**,
+change index.html and press **Save and run**. This makes a new version and
+keeps other files and existing capabilities. The shell only shows the source
+as text. The page runs inside the existing sandbox. New starters request no
+capabilities. Anyone with edit access can publish scripts for other viewers.
+
+Agents can use any HTML, CSS and JavaScript project with an index.html file.
+Run `canvi do` to list the optional starters. For example, use
+`canvi do blank > index.html` in an empty directory, edit the source, then
+publish the directory with `canvi publish .`. An agent can add local assets,
+change the interaction or replace the entire page without registering a type.
+
+**Do > Sound studio** opens with no samples or steps. Add up to eight local
+mono or stereo clips, at most 30 seconds each and 8 MiB total. Trim, reverse,
+change speed and gain, or fade both ends. Switch to **Beat** to place sounds
+on a sixteen-step grid. Select a track name to edit its clip. The loop and
+export end at the bar boundary. **Export WAV** writes the current clip or
+bar as 44.1 kHz stereo PCM. **Save project** includes the original audio in
+a local JSON file. Reopen it with **Open project**. Canvi page versions keep
+the tool's source and exclude the files picked in Sound studio.
+
+**Do > Experiment lab** puts the current measurement or graph in the center.
+Choose an example or **Blank procedure** from the top left. Use **Edit plan**
+to change inputs, then **Run** to recalculate. **Steps** opens the guide.
+**Details** shows the calculation, assumptions and checks. The **…** menu
+opens or saves a plan, edits JSON and downloads the materials list or CSV.
+Save your plan before leaving the page. If an agent publishes
+`procedure.json` beside the page, **Open published plan** loads that version.
+Return to **My plan** to recover the local draft before editing the new plan.
+
+Each step can include supplies, shared equipment and separate solutions. A solid
+needs the molar mass of the specified form in g/mol and purity in percent. A
+dilution needs the stock concentration in mM. Both use a target in mM and a
+final solution volume in mL. Physical copies multiply one preparation's quantities.
+Parameter sweeps leave those quantities alone. The guide reports the calculated
+amount, the nearest instrument setting if specified, and the corresponding
+nominal concentration. Bounds only vary amount and final volume by the given
+absolute errors. Verify the form, sources, method and equipment independently.
+
+The optional model integrates coupled first-order equations with fixed-step
+RK4. Each step gets N intervals and a second run at 2N. The plot and CSV use
+the finer run. The largest refinement ratio compares the absolute difference
+at matching times to `atol + rtol * max(abs(fine), abs(coarse))`. A ratio above
+one or a failed sample check flags a trial. The CSV repeats each stage boundary
+with the same state and the new stage number. Controls reset to their baseline
+at each boundary. Units are labels. Stiff systems, short events and rapid
+oscillations can fool both grids. Check independent predictions or measurements
+before interpreting the results. Use a blank Do page for a different solver.
+
+Cellular lab saves a JSON experiment locally and recomputes saved trials on
+import. Mechanics exports time samples. Stability lab compares four tipping
+directions, checks a separate horizontal push for sliding and exports the
+inputs and restoring moments for each trial. Math lab uses numerical estimates for
+smooth functions. The video editor exports silent WebM clips frame by frame
+when WebCodecs supports VP8. Other browsers use real-time canvas capture
+with MediaRecorder, as does the animation starter. Keep the page visible.
+Slow devices can drop frames during real-time recording.
+Clip input, edits and experiment results stay in that browser session unless
+downloaded. The Code button saves source. In Research, publishing a new
+evidence.json alone offers to replace the references while keeping your
+current observations. Save a notebook before changing versions, editing
+the source or leaving the page.
 
 There is one HTTP API. The command line, the web page and the code inside a
 published page all use it and nothing else. Comments are docs in a
@@ -40,24 +106,25 @@ for in names first and then in what the artifacts say, and with `limit` and
 `offset` it hands out one page at a time along with the counts a sidebar
 shows. The gallery asks for fifty.
 
-    store.go    the nine things, on disk as files
-    server.go   the HTTP API, access rules, and the sandbox headers
-    cli.go      the command line, and `canvi node`
+    src/store.rs    versions, blobs, documents, event delivery and access tokens
+    src/server.rs   the HTTP API, access rules and sandbox headers
+    src/cli.rs      command parsing, document access and backup
+    src/cli/        publishing, static site extraction, Pages and T3 delivery
+    src/chat.rs     private machine sessions and node discovery
+    src/site.rs     read-only document, sheet and page bundles
+    build.rs        embedded asset index and build fingerprint
     web/        the gallery and viewer (shell.js), the page runtime (rt.js), the
                 look shared with the editors and any page that wants it (kit.css),
                 and the library a page draws itself with when saved (shot.js)
-    chat.go     owner-private machine sessions, node discovery and T3 delivery
-    site.go     read-only static document/sheet sites and ordinary page bundles
-    export.go   safe bundle extraction and non-forced GitHub Pages publishing
-    backup.go   fleet backup command, with its script embedded in the binary
-    types/      built-in types: design, slides, doc, sheet, whiteboard
+    types/      built-in types: design, slides, doc, sheet, data, whiteboard, model
     skills/     how an agent uses it, and how one sets it up (`canvi skill`,
                 `canvi skill deploy`)
     test/       end-to-end tests
 
 ## Run it
 
-    go build -o canvi .                       # Go 1.25+, standard library only
+    cargo build --locked --release  # Rust 1.93+
+    export PATH="$PWD/target/release:$PATH"
 
 On the machine that will host it:
 
@@ -120,8 +187,10 @@ in the instructions file the harness reads at the start of each session
 - A person comments in the viewer and presses **Send to agent**.
 - `canvi node` on the machine that published sees the event and runs
   `t3 thread send <thread> -`, so the comment is that thread's next turn. It
-  delivers only to threads its own person published from, tries three times,
-  and marks the thread if T3 could not be reached so it can be sent again.
+  delivers only to threads its own person published from. The node retries
+  failed reads and records the request before starting T3. It retries a
+  failed launch up to twice. If T3 might have received the turn, the node
+  marks it failed. Check the destination thread before sending again.
 - The agent changes the page, replies, resolves. The open page updates itself.
 
 Any other harness works the same way up to the last step: without a T3 thread
@@ -152,6 +221,8 @@ the agent reads comments with `canvi comment ls`.
 - **The only way out of the sandbox** is a message to the viewer, which
   allows only what the version declared (`--caps`), only on that artifact,
   with paths checked, and with the viewer's role enforced again by the server.
+  Restore brings back the selected version's capabilities, including an
+  empty list. An explicit `caps` query on a restore replaces that list.
 - **An editor shows content; it does not run it.** In an artifact made from a
   type, only the type's own script files run. Markup that a co-editor put in
   a document, slide or artboard cannot run script, and a file under
@@ -217,7 +288,7 @@ the agent reads comments with `canvi comment ls`.
 - There are no quotas beyond per-file (16 MB), per-version (512 files) and
   per-document (1 MB) limits, and five minutes to send a request.
 
-### The review of December 2026
+### Review of the Go implementation in December 2026
 
 Four agent sessions (pi, on a local Kimi K3.1) attacked it at once, each with
 a copy of the source and a server of its own: the network edge, access
@@ -239,18 +310,22 @@ role. What they found, and what changed:
 | The command line published hidden folders, wrote pulled files outside the target folder, read without bound, printed terminal escapes, and spoke plain http | all five closed |
 | No deadline on uploads, answers cacheable, the shell served once without its policy, broken JSON accepted | deadline and `no-store` added, the stray route removed, bad input refused |
 | CSV export passed formulas through to spreadsheet programs | text that would run is marked as text |
-| A failed delivery to T3 was lost silently | three tries, then the thread says so and can be sent again |
+| A failed delivery to T3 was lost silently | failed sends are visible and an interrupted acknowledgment can resume after restart |
 
 Not tested: browsers other than Chromium, a real `tailscale serve` in front
 (the header rules were tested directly), and exhaustion by flood.
 
 ## Tests
 
-    go build -o canvi . && node test/e2e.mjs      # needs Node 22+ and chromium
+    cargo test --locked
+    cargo build --locked --release
+    node test/breadboard-unit.mjs
+    node test/e2e.mjs  # Node 22+ and Chromium
 
-There are no unit tests. Every one of the 60 tests starts the real server, drives it with
-the real command line as an agent would, and opens real pages in headless
-Chromium as a person would. Only the `t3` command is replaced by a stub.
+The tests use disposable directories and a local server. The browser suite
+uses the release binary by default. Set `CANVI_TEST_BIN` for a different build.
+The migration check opens one disposable store in Go, then Rust, then Go.
+Run `node test/compat.mjs /path/to/original/canvi` to check both directions.
 
 ## Notices
 

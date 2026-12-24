@@ -27,7 +27,9 @@
   }
 
   const stress = loadPanel($, draw, download)
+  let board
   function draw() {
+    if (mode === 'board') return
     const build = mode === 'build', edit = mode === 'edit', test = mode === 'stress', trying = mode === 'try'
     const visible = [], progress = +$('progress').value / 100
     parts.forEach((p, i) => {
@@ -115,7 +117,19 @@
   function show(next) {
     pause()
     menu(false)
+    if (next !== 'board' && board?.dirty()) return status('Save or discard the breadboard changes first.')
+    if (next === 'board' && dirty) return status('Save material and build step changes first.')
     mode = next
+    const wiring = mode === 'board'
+    if (wiring && !board) {
+      board = boardEditor($, can, layout => save([], null, layout),
+        () => art.info().then(head => load(head.version, true)).catch(e => status(e.message)), status)
+      board.load(model.breadboard)
+    }
+    $('board').hidden = !wiring
+    $('boardActions').hidden = !wiring || !can
+    $('reset').hidden = $('parts').hidden = canvas.hidden = wiring
+    $('activity').hidden = wiring || !activity?.text
     if (dirty && mode === 'build') guide()
     cache = mode === 'try' && setting.some(p => p.path) ? {} : null
     $('more').disabled = !parts.length
@@ -124,17 +138,17 @@
     const hasGuide = steps.length || hasReport || model.supplies.length || model.tools?.length
     for (const b of modes) {
       b.ariaPressed = b.dataset.mode === mode
-      b.disabled = b.dataset.mode === 'build' ? !hasGuide : !parts.length && b.dataset.mode !== 'edit'
+      b.disabled = b.dataset.mode === 'build' ? !hasGuide : !parts.length && !['edit', 'board'].includes(b.dataset.mode)
     }
     for (const f of document.querySelectorAll('section > footer')) f.hidden = f.id !== mode
-    panel.hidden = mode === 'try' || mode === 'edit'
+    panel.hidden = wiring || mode === 'try' || mode === 'edit'
     panel.scrollTop = 0
     $('constraints').hidden = !can || mode === 'stress'
     $('workshop').hidden = mode !== 'build' || !hasReport
     $('build').hidden = mode !== 'build' || !steps.length
     $('properties').hidden = !parts.length
     $('package').hidden = !parts.length
-    $('empty').hidden = !!parts.length || mode === 'build'
+    $('empty').hidden = wiring || !!parts.length || mode === 'build'
     $('parts').disabled = !parts.length && mode !== 'build'
     $('list').hidden = $('bill').hidden = mode !== 'build'
     $('load').hidden = mode !== 'stress'
@@ -296,7 +310,7 @@
   function track() {
     if (hand) return
     const text = typeof activity?.text === 'string' ? activity.text.slice(0, 140) : ''
-    $('activity').hidden = !text
+    $('activity').hidden = mode === 'board' || !text
     focus = text && parts.find(p => p.file === activity.file)
     $('activity').firstElementChild.textContent = text + (focus ? ' · ' + focus.name : '')
     follow(!!text && following)
@@ -377,6 +391,7 @@
       check(group === undefined || Array.isArray(group) && group.length <= 64 && group.every(short))
     }
     validateWorkshop(data)
+    if (data.breadboard !== undefined) breadboard.validate(data.breadboard)
     const files = new Set(), meshes = []
     let remaining = 24 << 20
     async function asset(file, max = remaining) {
@@ -424,7 +439,9 @@
   }
   function display({ data, meshes }, revision, remote) {
     const previous = current()?.file, keep = remote && parts.length && adjusted && camera
+    const openBoard = mode === 'board' || !model && data.breadboard
     model = data; version = revision; dirty = false
+    board?.load(data.breadboard)
     $('revision').hidden = true
     parts = meshes.slice(0, data.parts.length); setting = meshes.slice(parts.length)
     selected = Math.max(0, parts.findIndex(p => p.file === previous))
@@ -436,7 +453,7 @@
     $('units').value = data.unit === 'm' ? 1000 : 1
     guide()
     scenarios()
-    show(parts.length && mode !== 'estimate' ? mode : 'edit')
+    show(openBoard ? 'board' : parts.length && mode !== 'estimate' ? mode : 'edit')
     if (keep) { camera = keep; adjusted = true }
     track()
   }
@@ -449,24 +466,25 @@
         $('revision').textContent = 'Showing v' + version
         $('revision').hidden = false
       }
-      check(!dirty && !hand, 'Changes elsewhere. Copy your edits and reload before saving.')
+      check(!dirty && !hand && !board?.dirty(), 'Changes elsewhere. Copy your edits and reload before saving.')
       const manifest = await projectFile(path, 1 << 20, true)
       const next = await read(manifest ? JSON.parse(await manifest.text()) : { parts: [] }, new Map())
       if (live) {
         const head = (await art.info()).version
         if (head !== revision) return load(head, true)
       }
-      check(!dirty && !hand, 'Changes elsewhere. Copy your edits and reload before saving.')
+      check(!dirty && !hand && !board?.dirty(), 'Changes elsewhere. Copy your edits and reload before saving.')
       status('')
       fresh = !manifest
       display(next, revision, remote)
     })
   }
-  function save(files, pose) {
+  function save(files, pose, layout) {
     if (!can || !model || $('save').disabled || hand && !pose && !hand.sketch) return
     const controls = ['material', 'step', 'save', 'add', 'inputUnit', 'manual', 'sketch']
     for (const id of controls) $(id).disabled = true
     if (hand) $('hand').inert = true
+    if (layout) $('board').inert = $('boardActions').inert = true
     queue(async () => {
       const data = structuredClone(model), uploads = new Map(), put = {}
       if (pose) placePart(data.parts[selected], pose)
@@ -492,7 +510,11 @@
       // The version-checked write changes only placement. Reuse the assembly
       // we actually edited, without downloading all the assets again.
       let next
-      if (pose) {
+      if (layout) {
+        breadboard.validate(layout)
+        data.breadboard = layout
+        next = { data, meshes: [...parts, ...setting] }
+      } else if (pose) {
         const placement = data.parts[selected].placement
         const meshes = [...parts, ...setting]
         meshes[selected] = { ...current(), ...(placement ? hand.preview : current().source), placement, pcb: data.parts[selected].pcb }
@@ -520,7 +542,7 @@
     })
     work = work.finally(() => {
       for (const id of controls) $(id).disabled = false
-      $('hand').inert = false
+      $('hand').inert = $('board').inert = $('boardActions').inert = false
     })
   }
   $('add').onclick = () => $('files').click()

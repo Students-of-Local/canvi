@@ -56,8 +56,18 @@ The page:
 
 ## Do
 
-Projects started from New > Do are plain pages. Run `canvi get ID --dir work`
-and edit the existing files. Keep the experiment inputs, assumptions, units,
+Do is an open-ended workspace. Start with your own index.html, scripts and
+assets and use `canvi publish work/` for the directory. No template is required.
+Run `canvi do` for optional starting points. In a new directory, use
+`canvi do blank > index.html` or `canvi do sound > index.html` to get editable
+source without contacting a server. Sound studio can trim and layer local
+clips, arrange a bar, and export WAV or a project with the original samples.
+Local file selections stay out of published versions.
+
+For an existing Do page use `canvi get ID --dir work`, edit the downloaded
+files and use `canvi publish work/ --id ID` when ready to publish.
+
+For experiments keep the inputs, assumptions, units,
 checks and outputs together. Compare repeated trials with the same seed and
 change one input at a time. Verify convergence before interpreting a numerical
 result. The Mechanics starter's script with id `physics` defines

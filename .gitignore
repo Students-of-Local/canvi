@@ -2,3 +2,6 @@
 canvi/canvi
 # notes and downloads kept beside the checkout
 /research/
+
+# Rust build output
+/canvi/target/

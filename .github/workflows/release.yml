@@ -9,11 +9,11 @@ permissions:
 
 jobs:
   test:
-    name: Canvi tests
     outputs:
       current: ${{ steps.main.outputs.current }}
+    name: Canvi tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: canvi
@@ -24,14 +24,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: canvi/go.mod
-          cache: false
-      - run: go build -o canvi . && go test ./...
+      - run: cargo fmt --check && cargo test --locked
+      - run: cargo build --locked --release
+      - run: node test/breadboard-unit.mjs
       - run: node test/e2e.mjs
         env:
           CHROME: google-chrome
+
       - name: Check main
         id: main
         if: github.event_name == 'push'
@@ -41,29 +40,46 @@ jobs:
           head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           if [[ "$head" == "$GITHUB_SHA" ]]; then echo "current=true" >> "$GITHUB_OUTPUT"; fi
 
-  release:
-    needs: test
+  build:
     if: github.event_name == 'push' && needs.test.outputs.current == 'true'
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: linux-amd64
+          - os: ubuntu-24.04-arm
+            name: linux-arm64
+          - os: macos-15
+            name: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          cd canvi
+          cargo build --locked --release
+          cp target/release/canvi ../canvi-${{ matrix.name }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canvi-${{ matrix.name }}
+          path: canvi-${{ matrix.name }}
+          if-no-files-found: error
+
+  release:
+    needs: [test, build]
+    if: github.event_name == 'push' && needs.test.outputs.current == 'true'
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
       group: release
       queue: max
-    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: canvi/go.mod
-          cache: false
-      - name: Build
-        run: |
-          cd canvi
-          for t in linux/amd64 linux/arm64 darwin/arm64; do
-            CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -ldflags='-s -w' -o ../canvi-${t%/*}-${t#*/} .
-          done
+          merge-multiple: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

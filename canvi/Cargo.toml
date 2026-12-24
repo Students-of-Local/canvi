@@ -1,0 +1,43 @@
+[package]
+name = "canvi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-stream = "0.3"
+axum = "0.8"
+base64 = "0.22"
+cap-std = "3"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+hmac = "0.12"
+hostname = "0.4"
+html-escape = "0.2"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+mime_guess = "2"
+parking_lot = "0.12"
+rand = "0.9"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "net", "time", "sync"] }
+tokio-util = { version = "0.7", features = ["io"] }
+url = "2"
+wait-timeout = "0.2"
+walkdir = "2"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+sha2 = "0.10"
+walkdir = "2"
+
+[profile.release]
+strip = "symbols"
