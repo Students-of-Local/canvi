@@ -3035,24 +3035,55 @@ await test('Do: decode a recorded animation and a trimmed, color-inverted video 
   assert.deepEqual(await clip.frame(`[...ctx.getImageData(0,0,1,1).data]`), [0,0,0,255])
   const markers = [await sample(.90), await sample(1.35)]
   await clip.frame(`$('start').value = .75; $('end').value = 1.55; $('look').value = 'invert(1)'`)
+  const coded = await clip.frame(`(async () => !!window.VideoEncoder && !!window.VideoFrame &&
+    (await VideoEncoder.isConfigSupported({codec:'vp8',width:canvas.width,height:canvas.height,framerate:30,bitrate:6000000})).supported)()`)
+  // An interrupted export must recover cleanly on both paths.
+  await clip.frame(`window.originalEncoder = window.VideoEncoder; window.VideoEncoder = undefined`)
   await interrupt(clip, 'export')
   assert.equal(await clip.frame('video.playbackRate'), 1)
-  // Neither slow startup nor a late play() resolution may move the trim.
-  // Delay the response after starting the decoder as well as before it.
+  await clip.frame(`window.VideoEncoder = window.originalEncoder`)
+  if (coded) {
+    await clip.frame(`(() => {
+      const encode = VideoEncoder.prototype.encode
+      VideoEncoder.prototype.encode = function (...args) {
+        VideoEncoder.prototype.encode = encode
+        encode.apply(this, args)
+        Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      $('export').click()
+    })()`)
+    await clip.waitForFrame(`$('status').textContent.includes('visible through export.') && !$('export').disabled && document.hidden`)
+    await clip.frame(`delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))`)
+    assert.equal(await clip.frame(`!!window.recording`), false)
+  }
+  // Stall the decoder in the middle of the export. The result must still
+  // contain exactly the selected interval regardless of wall-clock time.
   await clip.frame(`(() => {
-    const play = video.play.bind(video)
-    video.play = async () => {
-      delete video.play
-      await new Promise(resolve => setTimeout(resolve, 750))
-      await play()
-      await new Promise(resolve => setTimeout(resolve, 520))
+    if (${coded}) {
+      const original = wait
+      window.seeks = 0
+      wait = async event => {
+        await original(event)
+        if (event === 'seeked' && ++window.seeks === 4) await new Promise(resolve => setTimeout(resolve, 750))
+      }
+    } else {
+      const play = video.play.bind(video)
+      video.play = async () => {
+        delete video.play
+        await new Promise(resolve => setTimeout(resolve, 750))
+        await play()
+        await new Promise(resolve => setTimeout(resolve, 520))
+      }
     }
     $('export').click()
   })()`)
-  await clip.waitForFrame(`!!window.recording`)
+  await clip.waitForFrame(`!!window.recording`, 30000)
+  if (coded) assert.equal(await clip.frame('window.seeks'), 24)
   await clip.frame(`openMovie(recording)`)
   await clip.waitForFrame(`!$('export').disabled`)
   const duration = await clip.frame('video.duration')
+  if (coded) assert.ok(Math.abs(duration - .8) < .002, `expected 800 ms, got ${duration * 1000} ms`)
   assert.ok(duration > .45 && duration < 1.25, `expected a 0.8 s clip, got ${duration} s`)
   for (const [i, t] of [.15, .60].entries()) assert.ok(Math.abs((await sample(t))[0] + markers[i][0] - 255) < 32)
   const id = await clip.eval(`location.pathname.split('/').pop()`)

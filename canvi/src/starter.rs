@@ -17,7 +17,7 @@ pub const TEMPLATES: &[(&str, &[&str])] = &[
     ("research", &["attachment.js"]),
     ("math", &["equations.js"]),
     ("animation", &["record.txt"]),
-    ("video", &["record.txt"]),
+    ("video", &["record.txt", "webm.js"]),
     ("sound", &["sound.js"]),
 ];
 

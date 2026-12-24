@@ -84,8 +84,10 @@ Cellular lab saves a JSON experiment locally and recomputes saved trials on
 import. Mechanics exports time samples. Stability lab compares four tipping
 directions, checks a separate horizontal push for sliding and exports the
 inputs and restoring moments for each trial. Math lab uses numerical estimates for
-smooth functions. The animation and video starters record a canvas in real time, without
-sound. Recording requires a browser with canvas capture and MediaRecorder.
+smooth functions. The video editor exports silent WebM clips frame by frame
+when WebCodecs supports VP8. Other browsers use real-time canvas capture
+with MediaRecorder, as does the animation starter. Keep the page visible.
+Slow devices can drop frames during real-time recording.
 Clip input, edits and experiment results stay in that browser session unless
 downloaded. The Code button saves source. In Research, publishing a new
 evidence.json alone offers to replace the references while keeping your
