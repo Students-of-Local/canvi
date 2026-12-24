@@ -1,6 +1,11 @@
 <title>Sound studio</title>
 <style>
   main { max-width: 1050px; margin: 4vh auto }
+  #replace:not([open]) { display: none }
+  #replace::backdrop { background: #000a }
+  #replace { max-width: min(400px, calc(100% - 36px)); padding: 22px }
+  #replace form { gap: 16px }
+  #replace .row { justify-content: end }
   #drop { display: grid; place-items: center; min-height: 48vh; gap: 10px; align-content: center; border: 1px dashed #56605d; border-radius: 16px; text-align: center; padding: 24px }
   #drop b { font-size: 21px; font-weight: 550 }
   #drop svg { margin-bottom: 12px; color: var(--accent) }
@@ -116,8 +121,17 @@ function waveform() {
     const size = 1 + peak * h * .44
     ctx.fillRect(x, h/2 - size, 2, size * 2)
   }
-  ctx.fillStyle = '#fff'
-  for (const x of [a,b]) ctx.fillRect(Math.max(0, Math.min(w - 5, x - 2)), 0, 5, h)
+  const scale = w / (canvas.clientWidth || w)
+  for (const x of [a,b]) {
+    const center = Math.max(6*scale, Math.min(w - 6*scale, x))
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(Math.max(0, Math.min(w - 2*scale, x - scale)), 0, 2*scale, h)
+    ctx.beginPath()
+    ctx.roundRect(center - 6*scale, h*.39, 12*scale, h*.22, 4*scale)
+    ctx.fill()
+    ctx.fillStyle = '#19352e'
+    ctx.fillRect(center - scale, h*.45, 2*scale, h*.1)
+  }
 }
 const factors = {start:1, end:1, rate:1, gain:100, fade:1000}
 function refresh() {
@@ -195,7 +209,9 @@ for (const [id, factor] of Object.entries(factors)) $(id).onchange = () => {
     refresh()
   } catch (e) { refresh(); say(e.message) }
 }
+new ResizeObserver(() => { if (clips.length && !beat) waveform() }).observe($('wave'))
 $('wave').onpointerdown = e => {
+  if (!e.isPrimary || e.button !== 0) return
   const canvas = $('wave'), box = canvas.getBoundingClientRect(), c = clips[selected]
   const time = e => Math.min(c.buffer.duration, Math.max(0, (e.clientX - box.left) / box.width * c.buffer.duration))
   const key = time(e) < (c.start + c.end)/2 ? 'start' : 'end'

@@ -2846,9 +2846,11 @@ await test('Do: local sound edits, step timing, WAV export and atomic project re
     await p.resize(width, width < 600 ? 844 : 800)
     await p.waitForFrame(`innerWidth <= ${width} && innerWidth > ${width - 60}`)
     assert.ok(await p.frame('document.documentElement.scrollWidth <= innerWidth'))
+    assert.equal(await p.frame(`$('replace').getClientRects().length > 0`), view === 'replace')
     if (process.env.CANVI_SOUND_SHOTS) await p.screenshot(join(process.env.CANVI_SOUND_SHOTS, view + '-' + width + '.png'))
   }
   await fit(390, 'empty')
+  await fit(1280, 'empty')
   // Use silent input for playback. Keep decoded samples and all downloads in memory.
   await p.frame(`(() => {
     window.download = (name, blob) => { window.result = {name, blob} }
@@ -2907,13 +2909,17 @@ await test('Do: local sound edits, step timing, WAV export and atomic project re
   await click('remove')
   await p.frame(`upload('project', [new File([saved], 'sound.json')])`)
   await p.waitForFrame(`$('replace').open`)
+  await fit(390, 'replace')
+  await fit(1280, 'replace')
   await p.frame(`document.querySelector('#replace [value=cancel]').click()`)
   await idle()
   assert.equal(await p.frame('clips.length'), 1)
+  assert.equal(await p.frame(`getComputedStyle($('replace')).display`), 'none')
   await p.frame(`upload('project', [new File([saved], 'sound.json')])`)
   await p.waitForFrame(`$('replace').open`)
   await p.frame(`document.querySelector('#replace [value=replace]').click()`)
   await idle()
+  assert.equal(await p.frame(`getComputedStyle($('replace')).display`), 'none')
   assert.deepEqual(await p.frame(`[clips.length, clips[0].steps[4], clips[1].fade, beat, +$('tempo').value]`), [2,true,.02,true,100])
   // A single numeric impulse locates the chosen step and checks trim, gain and reversal.
   // This buffer is never played or downloaded.
