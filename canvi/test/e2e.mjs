@@ -2844,7 +2844,11 @@ await test('Do: local sound edits, step timing, WAV export and atomic project re
   const idle = () => p.waitForFrame('!busy')
   async function fit(width, view) {
     await p.resize(width, width < 600 ? 844 : 800)
-    await p.waitForFrame(`innerWidth <= ${width} && innerWidth > ${width - 60}`)
+    // The phone layout closes the sidebar on a media query event. Wait
+    // for the shell too, before switching straight back to desktop size.
+    await p.waitFor(`innerWidth === ${width} && !!document.querySelector('#app.shut')`)
+    await p.waitForFrame(`innerWidth === ${width}`)
+    await p.frame('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))')
     assert.ok(await p.frame('document.documentElement.scrollWidth <= innerWidth'))
     assert.equal(await p.frame(`$('replace').getClientRects().length > 0`), view === 'replace')
     if (process.env.CANVI_SOUND_SHOTS) await p.screenshot(join(process.env.CANVI_SOUND_SHOTS, view + '-' + width + '.png'))
