@@ -746,7 +746,13 @@ async fn commit(State(sv): State<App>, a: Access<4>, req: Request) -> ApiResult<
         actor: a.user.actor,
         ..Commit::default()
     };
-    if let Ok(n) = q.get("from").parse() {
+    if q.has("from") {
+        let n = q
+            .get("from")
+            .parse::<i64>()
+            .ok()
+            .filter(|v| *v > 0)
+            .ok_or_else(|| ApiError::bad("invalid version"))?;
         cm.keep = false;
         cm.put = sv.st.version(&a.m.id, n)?.files;
     }

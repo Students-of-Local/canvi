@@ -175,6 +175,10 @@ impl Client {
     }
 
     pub(super) fn restore(&self, id: &str, version: &str) -> Result<()> {
+        ensure!(
+            version.parse::<i64>().is_ok_and(|v| v > 0),
+            "bad version {version:?}"
+        );
         let msg = format!("Restored v{version}");
         let query = vec![("from", version), ("force", "1"), ("msg", msg.as_str())];
         self.commit(id, 0, query, std::iter::empty())

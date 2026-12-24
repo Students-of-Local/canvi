@@ -154,6 +154,17 @@ await test('a publish over a version the session has not seen is refused', () =>
   canvi(['publish', file('b.html', '<h1>forced</h1>'), '--id', page, '--force'], { thread: 'thread-b' })
 })
 
+await test('invalid restore versions never create a history entry', async () => {
+  const id = idOf(canvi(['publish', file('restore.html', '<h1>Keep this</h1>')]))
+  const history = () => canvi(['log', id])
+  const before = history()
+  for (const from of ['v1', '', '0', '-1', '9223372036854775808']) {
+    assert.equal((await http('POST', '/api/a/' + id + '/v?force=1&from=' + from)).status, 400)
+    assert.match(canvi(['restore', id, from], { fails: true }), /bad version/)
+  }
+  assert.equal(history(), before)
+})
+
 await test('history and restore', () => {
   assert.match(canvi(['log', page]), /v1 .*first/)
   canvi(['restore', page, '1'])
@@ -2846,11 +2857,21 @@ await test('Do: decode a recorded animation and a trimmed, color-inverted video 
   const markers = [await sample(.90), await sample(1.35)]
   await clip.frame(`$('start').value = .75; $('end').value = 1.55; $('look').value = 'invert(1)'`)
   await interrupt(clip, 'export')
-  await clip.frame(`$('export').click()`)
+  // Waiting for a decoder to start must not count toward the exported selection.
+  await clip.frame(`(() => {
+    const play = video.play.bind(video)
+    video.play = async () => {
+      delete video.play
+      await new Promise(resolve => setTimeout(resolve, 750))
+      return play()
+    }
+    $('export').click()
+  })()`)
   await clip.waitForFrame(`!!window.recording`)
   await clip.frame(`openMovie(recording)`)
   await clip.waitForFrame(`!$('export').disabled`)
-  assert.ok(await clip.frame(`video.duration > .45 && video.duration < 1.25`))
+  const duration = await clip.frame('video.duration')
+  assert.ok(duration > .45 && duration < 1.25, `expected a 0.8 s clip, got ${duration} s`)
   for (const [i, t] of [.15, .60].entries()) assert.ok(Math.abs((await sample(t))[0] + markers[i][0] - 255) < 32)
   const id = await clip.eval(`location.pathname.split('/').pop()`)
   const source = canvi(['get', id, 'index.html']).replace('const video =', 'delete CanvasRenderingContext2D.prototype.filter; const video =')

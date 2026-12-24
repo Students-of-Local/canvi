@@ -120,15 +120,18 @@ async function play(save) {
     video.currentTime = a
     await wait('seeked')
     draw()
-    async function render(signal = playback.signal) {
-      signal.throwIfAborted()
-      let timeout
-      try {
-        await Promise.race([video.play(), new Promise((_, reject) => {
-          timeout = setTimeout(() => reject(Error('Playback stalled. Try a different clip.')), 10000)
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-        })])
-      } finally { clearTimeout(timeout) }
+    // Start the capture clock only once the decoder is playing.
+    const { signal } = playback
+    signal.throwIfAborted()
+    let timeout
+    try {
+      await Promise.race([video.play(), new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(Error('Playback stalled. Try a different clip.')), 10000)
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })])
+    } finally { clearTimeout(timeout) }
+    signal.throwIfAborted()
+    async function render(signal) {
       const begin = performance.now()
       while (!video.ended && video.currentTime < b) {
         if (video.error || performance.now() - begin > (b - a + 3) * 1000) throw Error('Playback stalled. Try a different clip.')
@@ -138,7 +141,7 @@ async function play(save) {
       }
     }
     if (save) await record(canvas, 'clip', render)
-    else await render()
+    else await render(signal)
     statusLine.textContent = save ? 'Export complete.' : 'Paused.'
   } catch (e) { statusLine.textContent = e.message }
   finally {
