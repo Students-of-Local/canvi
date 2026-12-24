@@ -60,12 +60,16 @@ fn t3(args: &[&str], prompt: &str, timeout: u64) -> Result<String> {
     input.rewind()?;
     let mut output = tempfile::tempfile()?;
     let mut errors = tempfile::tempfile()?;
-    let mut child = Command::new(t3bin().context("T3 command not found")?)
-        .args(args)
-        .stdin(input)
-        .stdout(output.try_clone()?)
-        .stderr(errors.try_clone()?)
-        .spawn()?;
+    // Once the child starts, even a timeout or error exit can mean T3
+    // accepted the turn. Retry only when no process could have received it.
+    let mut child = retry([1, 2], || {
+        Ok(Command::new(t3bin().context("T3 command not found")?)
+            .args(args)
+            .stdin(input.try_clone()?)
+            .stdout(output.try_clone()?)
+            .stderr(errors.try_clone()?)
+            .spawn()?)
+    })?;
     let Some(status) = child.wait_timeout(Duration::from_secs(timeout))? else {
         let _ = child.kill();
         let _ = child.wait();
@@ -124,14 +128,14 @@ struct Target {
 }
 
 impl Target {
-    fn for_publisher(project: &str, publisher: Option<&Sub>) -> Result<Self> {
+    fn for_publisher(project: &str, publisher: Option<&Sub>, run: &T3) -> Result<Self> {
         let mut target = Self {
             project: project.to_owned(),
             provider: setting("CANVI_T3_PROVIDER"),
             model: setting("CANVI_T3_MODEL"),
         };
         if let Some(sub) = publisher
-            && let Ok(raw) = t3(
+            && let Ok(raw) = run(
                 &["thread", "show", &sub.thread, "--messages", "0", "--json"],
                 "",
                 15,
@@ -157,14 +161,14 @@ impl Target {
         Ok(target)
     }
 
-    fn start(&self, title: &str, prompt: &str) -> Result<String> {
+    fn start(&self, title: &str, prompt: &str, run: &T3) -> Result<String> {
         let title = format!("Canvi · {title}");
         let mut args = vec!["thread", "start", "--json", "--title", title.as_str()];
         if !self.provider.is_empty() && !self.model.is_empty() {
             args.extend(["--provider", &self.provider, "--model", &self.model]);
         }
         args.extend([self.project.as_str(), "-"]);
-        thread_id(&t3(&args, prompt, 60)?)
+        thread_id(&run(&args, prompt, 60)?)
     }
 }
 
@@ -266,30 +270,14 @@ impl Client {
         &self,
         since: &str,
         id: &str,
-        mut consume: impl FnMut(&str, Event) -> Result<()>,
+        consume: impl FnMut(&str, Event) -> Result<()>,
     ) -> Result<()> {
         let reply = self
             .request(Method::GET, "/api/events")
             .query(&[("since", since), ("a", id)])
             .send()?;
         ensure!(reply.status() == 200, "events: HTTP {}", reply.status());
-        let mut reader = BufReader::new(reply);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            let n = Read::by_ref(&mut reader)
-                .take((4 << 20) + 1)
-                .read_line(&mut line)?;
-            if n == 0 {
-                return Ok(());
-            }
-            ensure!(n <= 4 << 20, "event too large");
-            if let Some(raw) = line.trim_end().strip_prefix("data: ")
-                && let Ok(event) = serde_json::from_str(raw)
-            {
-                consume(raw, event)?;
-            }
-        }
+        read_events(BufReader::new(reply), consume)
     }
 
     pub(super) fn events(&self, a: &Args) -> Result<()> {
@@ -303,10 +291,6 @@ impl Client {
 
     pub(super) fn node(&self, project: &str) -> Result<()> {
         let cursor = home(".local/state/canvi/cursor");
-        let mut since = fs::read_to_string(&cursor)
-            .ok()
-            .and_then(|s| s.trim().parse::<i64>().ok())
-            .unwrap_or(-1);
         let me: Identity = self.get("/api/me")?;
         eprintln!(
             "canvi node: {} watching {} as {}",
@@ -323,23 +307,178 @@ impl Client {
                 thread::sleep(Duration::from_secs(25));
             }
         });
+        let node = Node {
+            client: self,
+            cursor: &cursor,
+            project,
+            login: &me.login,
+            run: &t3,
+        };
         loop {
-            let result = self.stream(&since.to_string(), "", |_, event| {
-                if event.seq > 0 {
-                    since = event.seq;
-                    publish::private_write(&cursor, since.to_string().as_bytes())?;
-                }
-                if let Err(e) = self.deliver(&event, project, &me.login) {
-                    eprintln!("canvi node: {}", plain(&e.to_string()));
-                }
-                Ok(())
-            });
+            let result = node.cycle();
             eprintln!("canvi node: stream ended ({result:?}), reconnecting");
             thread::sleep(Duration::from_secs(3));
         }
     }
+}
 
-    fn deliver(&self, event: &Event, project: &str, login: &str) -> Result<()> {
+fn read_events(
+    mut reader: impl BufRead,
+    mut consume: impl FnMut(&str, Event) -> Result<()>,
+) -> Result<()> {
+    const MAX_LINE: usize = 4 << 20;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = Read::by_ref(&mut reader)
+            .take(MAX_LINE as u64 + 1)
+            .read_until(b'\n', &mut line)?;
+        if n == 0 {
+            return Ok(());
+        }
+        if n > MAX_LINE {
+            // The cap may split a UTF-8 character. Drain bytes without
+            // allocating the rest or interpreting it as a new event.
+            if line.last() != Some(&b'\n') {
+                reader.skip_until(b'\n')?;
+            }
+            eprintln!("canvi: skipped oversized event line");
+            continue;
+        }
+        if let Ok(line) = std::str::from_utf8(&line)
+            && let Some(raw) = line.trim_end().strip_prefix("data: ")
+            && let Ok(event) = serde_json::from_str(raw)
+        {
+            consume(raw, event)?;
+        }
+    }
+}
+
+// Keep numeric cursors compatible. Between dispatch and acknowledgment the
+// same atomic file records the outstanding operation instead of advancing.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Cursor {
+    Done(i64),
+    Pending(Delivery),
+}
+
+#[derive(serde::Serialize, Deserialize)]
+struct Delivery {
+    seq: i64,
+    server: String,
+    host: String,
+    login: String,
+    path: String,
+    version: i64,
+    chat: bool,
+    thread: Option<String>,
+}
+
+type T3 = dyn Fn(&[&str], &str, u64) -> Result<String>;
+
+struct Node<'a> {
+    client: &'a Client,
+    cursor: &'a Path,
+    project: &'a str,
+    login: &'a str,
+    run: &'a T3,
+}
+
+impl Node<'_> {
+    fn cycle(&self) -> Result<()> {
+        let mut since = match fs::read(self.cursor) {
+            Ok(raw) => {
+                match serde_json::from_slice::<Cursor>(&raw).context("invalid node cursor")? {
+                    Cursor::Done(seq) => seq.max(0),
+                    Cursor::Pending(pending) => self.complete(pending.seq, self.ack(&pending))?,
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+            Err(e) => return Err(e.into()),
+        };
+        self.client.stream(&since.to_string(), "", |_, event| {
+            if event.seq > since {
+                since = self.complete(event.seq, self.deliver(&event))?;
+            }
+            Ok(())
+        })
+    }
+
+    fn complete(&self, seq: i64, handled: Result<()>) -> Result<i64> {
+        // A deleted document or revoked grant cannot be delivered. Other
+        // failures, including version conflicts, reconnect at the last ack.
+        if let Err(e) = handled
+            && !e
+                .downcast_ref::<ApiError>()
+                .is_some_and(|e| matches!(e.status, 403 | 404))
+        {
+            return Err(e);
+        }
+        publish::private_write(self.cursor, seq.to_string().as_bytes())?;
+        Ok(seq)
+    }
+
+    fn record(&self, pending: &Delivery) -> Result<()> {
+        publish::private_write(self.cursor, &serde_json::to_vec(pending)?)?;
+        fs::File::open(self.cursor)?.sync_all()?;
+        #[cfg(unix)]
+        fs::File::open(self.cursor.parent().context("missing cursor directory")?)?.sync_all()?;
+        Ok(())
+    }
+
+    fn ack(&self, delivery: &Delivery) -> Result<()> {
+        ensure!(
+            delivery.server == self.client.url
+                && delivery.host == self.client.host
+                && delivery.login == self.login,
+            "pending delivery belongs to a different server or identity"
+        );
+        let mut doc: Doc = self.client.get(&delivery.path)?;
+        if doc.data["agent"] != "requested" {
+            return Ok(());
+        }
+        // An intervening edit has its own event. Preserve a new prompt,
+        // but give it the thread we just started, even after a restart.
+        if doc.v != delivery.version {
+            if delivery.chat
+                && doc.v > delivery.version
+                && let Some(thread) = &delivery.thread
+                && field(&doc.data, "thread").is_empty()
+            {
+                doc.data["thread"] = json!(thread);
+                self.client.put_doc(&delivery.path, &doc.data, doc.v)?;
+            }
+            return Ok(());
+        }
+        if let Some(thread) = &delivery.thread {
+            doc.data["agent"] = json!("delivered");
+            if delivery.chat {
+                doc.data["thread"] = json!(thread);
+                doc.data
+                    .as_object_mut()
+                    .context("invalid chat")?
+                    .remove("error");
+            }
+        } else {
+            // There is no idempotency key on the T3 CLI. A crash with only
+            // the intent on disk must never silently start a second turn.
+            doc.data["agent"] = json!("failed");
+            if delivery.chat {
+                doc.data["error"] = json!("Delivery unconfirmed. Check T3 before retrying.");
+            }
+        }
+        self.client.put_doc(&delivery.path, &doc.data, doc.v)?;
+        eprintln!(
+            "canvi node: {}: {}",
+            delivery.path,
+            field(&doc.data, "agent")
+        );
+        Ok(())
+    }
+
+    fn deliver(&self, event: &Event) -> Result<()> {
+        let (project, login) = (self.project, self.login);
         if event.r#type != "doc" || !valid_name(&event.a) {
             return Ok(());
         }
@@ -347,78 +486,70 @@ impl Client {
         let Some((collection @ ("_comments" | "_chats"), session)) = path.split_once('/') else {
             return Ok(());
         };
-        if !valid_name(session) || event.data["deleted"] == true {
+        if !valid_name(session)
+            || event.data["deleted"] == true
+            || (event.data["data"].is_object() && event.data["data"]["agent"] != "requested")
+        {
             return Ok(());
         }
         let artifact = format!("/api/a/{}", event.a);
         let url = format!("{artifact}/d/{path}");
-        let mut doc: Doc = self.get(&url)?;
-        if doc.data["agent"] != "requested" {
+        let doc: Doc = self.client.get(&url)?;
+        if doc.data["agent"] != "requested" || event.data["v"].as_i64().is_some_and(|v| v != doc.v)
+        {
             return Ok(());
         }
-        let view: View = self.get(&artifact)?;
+        let view: View = self.client.get(&artifact)?;
         ensure!(view.meta.id == event.a, "artifact id mismatch");
-        let mine = |sub: &Sub| sub.host == self.host && sub.by == login && valid_name(&sub.thread);
-        if collection == "_comments" {
+        let mine =
+            |sub: &Sub| sub.host == self.client.host && sub.by == login && valid_name(&sub.thread);
+        let chat = collection == "_chats";
+        let (thread, prompt) = if chat {
+            if doc.data["owner"] != login || doc.data["host"] != self.client.host {
+                return Ok(());
+            }
+            (
+                field(&doc.data, "thread"),
+                chat_prompt(&view, &doc, session)?,
+            )
+        } else {
             // Only the most recent publishing thread may receive a comment.
             let Some(sub) = view.meta.subs.last().filter(|sub| mine(sub)) else {
                 return Ok(());
             };
-            let prompt = comment_prompt(&view, &doc, session)?;
-            let sent = retry([1, 4], || {
-                t3(&["thread", "send", &sub.thread, "-"], &prompt, 60)
-            });
-            doc.data["agent"] = json!(if sent.is_ok() { "delivered" } else { "failed" });
+            (sub.thread.as_str(), comment_prompt(&view, &doc, session)?)
+        };
+        let mut pending = Delivery {
+            seq: event.seq,
+            server: self.client.url.clone(),
+            host: self.client.host.clone(),
+            login: login.into(),
+            path: url,
+            version: doc.v,
+            chat,
+            thread: None,
+        };
+        let result = if thread.is_empty() {
+            let publisher = view.meta.subs.iter().rev().find(|s| mine(s));
+            let target = Target::for_publisher(project, publisher, self.run)?;
+            self.record(&pending)?;
+            target.start(&view.meta.title, &prompt, self.run)
         } else {
-            if doc.data["owner"] != login || doc.data["host"] != self.host {
-                return Ok(());
+            ensure!(valid_name(thread), "invalid T3 thread");
+            self.record(&pending)?;
+            (self.run)(&["thread", "send", thread, "-"], &prompt, 60).map(|_| thread.to_owned())
+        };
+        match result {
+            Ok(thread) => {
+                pending.thread = Some(thread);
+                self.record(&pending)?;
             }
-            let prompt = chat_prompt(&view, &doc, session)?;
-            let thread = field(&doc.data, "thread");
-            let result = if thread.is_empty() {
-                let publisher = view.meta.subs.iter().rev().find(|s| mine(s));
-                let target = Target::for_publisher(project, publisher)?;
-                retry([1, 2], || target.start(&view.meta.title, &prompt))
-            } else {
-                ensure!(valid_name(thread), "invalid T3 thread");
-                retry([1, 2], || {
-                    t3(&["thread", "send", thread, "-"], &prompt, 60).map(|_| thread.to_owned())
-                })
-            };
-
-            // Retain messages typed while T3 was starting, including a new
-            // request that the next event still needs to deliver.
-            let mut latest: Doc = self.get(&url)?;
-            let more = messages(&latest.data)?.len() > messages(&doc.data)?.len();
-            match result {
-                Ok(thread) => {
-                    latest.data["thread"] = json!(thread);
-                    if !more {
-                        latest.data["agent"] = json!("delivered");
-                    }
-                    latest
-                        .data
-                        .as_object_mut()
-                        .context("invalid chat")?
-                        .remove("error");
-                }
-                Err(e) => {
-                    latest.data["agent"] = json!("failed");
-                    let mut detail = e.to_string();
-                    detail.truncate(detail.floor_char_boundary(500));
-                    latest.data["error"] = json!(detail);
-                }
-            }
-            doc = latest;
+            Err(e) => eprintln!(
+                "canvi node: delivery unconfirmed: {}",
+                plain(&e.to_string())
+            ),
         }
-        self.put_doc(&url, &doc.data, doc.v)?;
-        eprintln!(
-            "canvi node: {} {session} on {}: {}",
-            collection,
-            event.a,
-            field(&doc.data, "agent")
-        );
-        Ok(())
+        self.ack(&pending)
     }
 }
 
@@ -456,6 +587,140 @@ mod tests {
             1
         );
         assert!(prompt.contains("canvi comment resolve page thread-1"));
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_line_is_drained_through_newline_even_across_utf8() -> Result<()> {
+        let mut wire = b"data: ".to_vec();
+        wire.resize(4 << 20, b'x');
+        wire.extend_from_slice("🙂data: {\"seq\":12}\n\ndata: {\"seq\":13}\n\n".as_bytes());
+        let mut seen = Vec::new();
+        read_events(wire.as_slice(), |_, event| {
+            seen.push(event.seq);
+            Ok(())
+        })?;
+        assert_eq!(seen, [13]);
+        Ok(())
+    }
+
+    #[test]
+    fn restart_replays_failed_get_and_finishes_ack_without_a_second_turn() -> Result<()> {
+        exercise_restart(false)
+    }
+
+    #[test]
+    fn interrupted_t3_call_is_marked_unconfirmed_without_resending() -> Result<()> {
+        exercise_restart(true)
+    }
+
+    fn exercise_restart(interrupted: bool) -> Result<()> {
+        use axum::{
+            Router,
+            http::{StatusCode, Uri},
+        };
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering::SeqCst},
+        };
+        let dir = tempfile::tempdir()?;
+        let cursor = dir.path().join("cursor");
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()?;
+        let socket = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))?;
+        let client = Client {
+            http: Http::builder().no_proxy().build()?,
+            url: format!("http://{}", socket.local_addr()?),
+            host: "box".into(),
+            thread: String::new(),
+        };
+        let puts = Arc::new(Mutex::new(Vec::new()));
+        let writes = puts.clone();
+        let gets = Arc::new(AtomicUsize::new(0));
+        let reads = gets.clone();
+        let handler = move |method: Method, uri: Uri, body: String| {
+            let writes = writes.clone();
+            let gets = reads.clone();
+            async move {
+                let data = json!({"owner":"me","host":"box","agent":"requested",
+                    "msgs":[{"by":"me","text":"fixture"}]});
+                let event = json!({"seq":7,"type":"doc","a":"page",
+                    "data":{"path":"_chats/s","v":1,"data":data}});
+                let response = match (method, uri.path()) {
+                    (Method::GET, "/api/events") if uri.query() == Some("since=0&a=") => {
+                        format!("data: {event}\n\n")
+                    }
+                    (Method::GET, "/api/events") if uri.query() == Some("since=7&a=") => {
+                        String::new()
+                    }
+                    (Method::GET, "/api/a/page/d/_chats/s") => {
+                        if gets.fetch_add(1, SeqCst) == 0 {
+                            return (StatusCode::SERVICE_UNAVAILABLE, String::new());
+                        }
+                        json!({"v":1,"data":data}).to_string()
+                    }
+                    (Method::GET, "/api/a/page") => {
+                        json!({"id":"page","title":"Sample"}).to_string()
+                    }
+                    (Method::PUT, "/api/a/page/d/_chats/s") => {
+                        let mut saved = writes.lock().unwrap();
+                        saved.push(serde_json::from_str::<Value>(&body).unwrap());
+                        if saved.len() == 1 {
+                            return (StatusCode::SERVICE_UNAVAILABLE, String::new());
+                        }
+                        String::new()
+                    }
+                    _ => return (StatusCode::BAD_REQUEST, String::new()),
+                };
+                (StatusCode::OK, response)
+            }
+        };
+        let app = Router::new().fallback(handler);
+        runtime.spawn(async move { axum::serve(socket, app).await.unwrap() });
+        let turns = Arc::new(AtomicUsize::new(0));
+        let calls = turns.clone();
+        let run = move |args: &[&str], prompt: &str, _: u64| {
+            assert_eq!(args[..2], ["thread", "start"]);
+            assert!(prompt.contains("fixture"));
+            calls.fetch_add(1, SeqCst);
+            if interrupted {
+                panic!("simulated crash after dispatch");
+            }
+            Ok("thread-1".to_owned())
+        };
+        let restart = || {
+            Node {
+                client: &client,
+                cursor: &cursor,
+                project: "sample",
+                login: "me",
+                run: &run,
+            }
+            .cycle()
+        };
+        assert!(restart().is_err(), "initial GET failure must reconnect");
+        assert_eq!(gets.load(SeqCst), 1);
+        assert_eq!(turns.load(SeqCst), 0);
+        if interrupted {
+            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(restart)).is_err());
+        }
+        assert!(restart().is_err(), "first acknowledgment failed");
+        assert_eq!(turns.load(SeqCst), 1);
+        restart()?;
+        assert_eq!(turns.load(SeqCst), 1);
+        let saved = puts.lock().unwrap();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0], saved[1]);
+        if interrupted {
+            assert_eq!(saved[1]["agent"], "failed");
+            assert!(field(&saved[1], "error").contains("Check T3"));
+        } else {
+            assert_eq!(saved[1]["thread"], "thread-1");
+            assert_eq!(saved[1]["agent"], "delivered");
+        }
+        assert_eq!(fs::read_to_string(cursor)?, "7");
         Ok(())
     }
 }

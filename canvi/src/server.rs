@@ -31,7 +31,10 @@ use tokio::time::timeout;
 
 use crate::{
     BUILD, asset, asset_paths,
-    store::{Commit, Event, MAX_DOC, Meta, Store, StoreError, safe_path, valid_name},
+    store::{
+        Commit, Event, MAX_DOC, Meta, ROLES, Store, StoreError, doc_rule, role, safe_path,
+        valid_name,
+    },
 };
 
 type App = Arc<Server>;
@@ -69,6 +72,7 @@ impl From<StoreError> for ApiError {
     fn from(err: StoreError) -> Self {
         match err {
             StoreError::NotFound => Self::missing(),
+            StoreError::Forbidden => Self::forbidden(err),
             StoreError::Conflict(_) => Self::new(StatusCode::CONFLICT, "conflict"),
             StoreError::Invalid(_) => Self::bad(err),
             StoreError::Other(_) => Self::internal(err),
@@ -98,18 +102,6 @@ fn identity<'a>(sv: &'a Server, headers: &'a HeaderMap) -> &'a str {
             user => user,
         }
     }
-}
-
-const ROLES: [&str; 6] = ["", "view", "comment", "interact", "edit", "owner"];
-
-fn role(m: &Meta, login: &str) -> usize {
-    if login == m.owner {
-        return 5;
-    }
-    m.grants
-        .get(login)
-        .and_then(|g| ROLES.iter().position(|r| r == g && !r.is_empty()))
-        .unwrap_or_else(|| usize::from(m.access == "tailnet"))
 }
 
 struct User {
@@ -587,12 +579,11 @@ struct Patch {
 
 async fn patch(State(sv): State<App>, a: Access<4>, req: Request) -> ApiResult<Json<Value>> {
     let change: Patch = parse(req, false, "bad JSON").await?;
-    if a.role < 5
-        && (change.access.is_some()
-            || change.grants.is_some()
-            || change.folder.is_some()
-            || change.archived.is_some())
-    {
+    let owner_only = change.access.is_some()
+        || change.grants.is_some()
+        || change.folder.is_some()
+        || change.archived.is_some();
+    if owner_only && a.role < 5 {
         return Err(ApiError::forbidden(
             "only the owner changes sharing, or where this is kept",
         ));
@@ -609,7 +600,7 @@ async fn patch(State(sv): State<App>, a: Access<4>, req: Request) -> ApiResult<J
     {
         return Err(ApiError::bad("role is view, comment, interact or edit"));
     }
-    let m = sv.st.update(&a.m.id, &a.user.login, |m| {
+    let m = sv.st.update(&a.m.id, &a.user.login, owner_only, |m| {
         if let Some(title) = change.title {
             m.title = title;
         }
@@ -661,8 +652,10 @@ fn clean(path: &str) -> Option<&str> {
     safe_path(path).then_some(path)
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Upload {
+    title: Option<String>,
+    folder: Option<String>,
     #[serde(alias = "Files")]
     files: Option<BTreeMap<String, Value>>,
 }
@@ -689,12 +682,15 @@ fn copy_files(sv: &Server, cm: &mut Commit, q: &Params) -> ApiResult<()> {
             .ok()
             .and_then(|(mut files, _)| files.remove(path))
             .ok_or_else(|| ApiError::bad(format!("nothing to copy at {src}")))?;
+        cm.copied_from.insert(id.into());
         cm.put.insert(dst.into(), file);
     }
     Ok(())
 }
 
 fn add_files(st: &Store, cm: &mut Commit, input: Upload) -> ApiResult<()> {
+    cm.title = input.title;
+    cm.folder = input.folder.as_deref().map(folder).transpose()?;
     for (name, value) in input.files.unwrap_or_default() {
         let path =
             clean(&name).ok_or_else(|| ApiError::bad(format!("invalid: unsafe path {name}")))?;
@@ -763,13 +759,16 @@ async fn commit(State(sv): State<App>, a: Access<4>, req: Request) -> ApiResult<
             .filter(|v| *v > 0)
             .ok_or_else(|| ApiError::bad("invalid version"))?;
         cm.keep = false;
-        cm.put = sv.st.version(&a.m.id, n)?.files;
+        let selected = sv.st.version(&a.m.id, n)?;
+        cm.put = selected.files;
+        // Explicit caps (including an empty override) take precedence.
+        cm.caps.get_or_insert(selected.caps);
     }
     copy_files(&sv, &mut cm, &q)?;
     let body = read_body(req, 64 << 20, "invalid: bad JSON body").await?;
     tokio::task::spawn_blocking(move || {
         let input = if body.iter().all(u8::is_ascii_whitespace) {
-            Upload { files: None }
+            Upload::default()
         } else {
             serde_json::from_slice(&body).map_err(|_| ApiError::bad("invalid: bad JSON body"))?
         };
@@ -926,28 +925,6 @@ async fn content(
         .into_response()
 }
 
-// A personal collection stays private even from the artifact's owner.
-fn doc_rule(path: &str, login: &str) -> (usize, usize) {
-    let mut parts = path.split('/');
-    let collection = parts.next().unwrap_or("");
-    match collection {
-        "users" if parts.next() == Some(login) => (1, 1),
-        "users" => (9, 9),
-        // A differently cased spelling can alias a reserved collection on
-        // a case-insensitive volume. Never let it skip the collection rules.
-        name if ["users", "_comments", "_chats"]
-            .iter()
-            .any(|reserved| name != *reserved && name.eq_ignore_ascii_case(reserved)) =>
-        {
-            (9, 9)
-        }
-        "_comments" if path == "_comments" => (1, 9),
-        "_comments" => (1, 2),
-        name if name.starts_with('_') => (4, 4),
-        _ => (1, 3),
-    }
-}
-
 fn chat_path(path: &str) -> bool {
     path == "_chats" || path.starts_with("_chats/")
 }
@@ -984,7 +961,8 @@ async fn doc_get(State(sv): State<App>, a: Access<1>) -> ApiResult {
 // Check the entire record, including exact key spelling, after merging PATCH.
 // The anchor and the author, text and agent flag of past messages are fixed.
 fn check_comment(
-    a: &Access<1>,
+    login: &str,
+    rank: usize,
     old: Option<&Value>,
     new: Option<&Value>,
 ) -> Result<(), StoreError> {
@@ -992,7 +970,7 @@ fn check_comment(
     let prev = old.unwrap_or(&Value::Null);
     let next = new.unwrap_or(&Value::Null);
     let agent = |v: &Value| v["agent"].as_str().unwrap_or("").to_owned();
-    if a.role < 4 && (new.is_none() || agent(prev) != agent(next) || prev["agent"] == "requested") {
+    if rank < 4 && (new.is_none() || agent(prev) != agent(next) || prev["agent"] == "requested") {
         return Err(invalid(
             "only an editor sends a thread to the agent or deletes it",
         ));
@@ -1044,7 +1022,7 @@ fn check_comment(
             {
                 return Err(invalid("a message cannot be changed once sent"));
             }
-        } else if msg["by"] != a.user.login || msg["text"].as_str().is_none_or(str::is_empty) {
+        } else if msg["by"] != login || msg["text"].as_str().is_none_or(str::is_empty) {
             return Err(invalid("a message is signed with your own login"));
         }
     }
@@ -1069,11 +1047,11 @@ async fn doc_put(State(sv): State<App>, a: Access<1>, req: Request) -> ApiResult
         let bytes = read_body(req, MAX_DOC, message).await?;
         Some(serde_json::from_slice(&bytes).map_err(|_| ApiError::bad(message))?)
     };
-    let check = |old: Option<&Value>, new: Option<&Value>| {
+    let check = |rank, old: Option<&Value>, new: Option<&Value>| {
         if chat_path(path) {
             chat::check(&a.user, old, new)
         } else if path.starts_with("_comments/") {
-            check_comment(&a, old, new)
+            check_comment(&a.user.login, rank, old, new)
         } else {
             Ok(())
         }
@@ -1312,6 +1290,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn revoked_during_upload_cannot_mutate_or_append_an_event() {
+        for (method, suffix, body) in [
+            ("POST", "/v?base=0", json!({"files":{"file":"no"}})),
+            ("PUT", "/d/rows/a", json!({"value":1})),
+            ("PATCH", "", json!({"title":"no"})),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let state = test_server(&tmp);
+            state
+                .st
+                .create(&mut Meta {
+                    id: "test".into(),
+                    owner: "owner".into(),
+                    grants: BTreeMap::from([("guest".into(), "edit".into())]),
+                    ..Meta::default()
+                })
+                .unwrap();
+            let app = router(state.clone());
+            // Axum polls the body after extracting Access. Revoke at that exact boundary.
+            let revoke = app.clone();
+            let stream = async_stream::stream! {
+                let res = request(&revoke, "owner", "PATCH", "/api/a/test",
+                    json!({"grants":{"guest":null}})).await;
+                assert_eq!(res.status(), StatusCode::OK);
+                yield Ok::<_, Infallible>(Bytes::from(body.to_string()));
+            };
+            let req = Request::builder()
+                .method(method)
+                .uri(format!("/api/a/test{suffix}"))
+                .header("host", "canvi.test")
+                .header("tailscale-user-login", "guest")
+                .header("x-canvi", "1")
+                .body(Body::from_stream(stream))
+                .unwrap();
+            let res = TowerToHyperService::new(app).call(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{method} {suffix}");
+            let m = state.st.meta("test").unwrap();
+            assert!(m.grants.is_empty() && m.title.is_empty() && m.head == 0);
+            assert!(state.st.get_doc("test", "rows/a").is_err());
+            assert!(state.st.subscribe(2, "").0.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn oversized_titles_never_enter_the_event_stream() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = test_server(&temp);
+        let app = router(state.clone());
+        state
+            .st
+            .create(&mut Meta {
+                id: "test".into(),
+                owner: "owner".into(),
+                ..Meta::default()
+            })
+            .unwrap();
+        for (method, path) in [
+            ("POST", "/api/a"),
+            ("PATCH", "/api/a/test"),
+            ("POST", "/api/a/test/v?base=0"),
+        ] {
+            let res = request(
+                &app,
+                "owner",
+                method,
+                path,
+                json!({"title":"x".repeat(65537)}),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        }
+        assert!(state.st.subscribe(1, "").0.is_empty());
+    }
+
+    #[tokio::test]
     async fn content_and_replay_follow_current_permissions() {
         let temp = tempfile::tempdir().unwrap();
         let state = test_server(&temp);
@@ -1396,9 +1449,9 @@ mod tests {
             ..Meta::default()
         };
         st.create(&mut m).unwrap();
-        st.update("mine", "owner", |m| m.title = "before".into())
+        st.update("mine", "owner", false, |m| m.title = "before".into())
             .unwrap();
-        st.update("mine", "owner", |m| m.title = "after".into())
+        st.update("mine", "owner", false, |m| m.title = "after".into())
             .unwrap();
         st.create(&mut Meta {
             id: "other".into(),
@@ -1435,7 +1488,7 @@ mod tests {
         );
         let here = read().await;
         assert!(here.starts_with("data: ") && here.contains("\"type\":\"here\""));
-        st.update("mine", "owner", |m| m.title = "live".into())
+        st.update("mine", "owner", false, |m| m.title = "live".into())
             .unwrap();
         let live = read().await;
         assert!(live.starts_with("id: 5\n") && live.contains("live"));

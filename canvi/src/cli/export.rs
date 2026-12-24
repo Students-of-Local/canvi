@@ -1,8 +1,26 @@
 use super::*;
+use crate::store::{MAX_FILE, MAX_FILES};
 use cap_std::{ambient_authority, fs::Dir};
 use regex::Regex;
-use std::io::Cursor;
+use std::io::Seek;
 use zip::ZipArchive;
+
+// Store::layers includes the version and up to four bases. A typed site
+// also generates up to five renderer files. Allow for DEFLATE and ZIP overhead.
+const MAX_ENTRIES: usize = 5 * MAX_FILES + 5;
+const MAX_ENTRY: u64 = 64 << 20;
+const MAX_EXPANDED: u64 = 5 * MAX_FILES as u64 * MAX_FILE as u64 + 5 * MAX_ENTRY;
+const MAX_ARCHIVE: u64 = MAX_EXPANDED + MAX_EXPANDED / 10;
+
+fn download_zip(reply: impl Read, limit: u64) -> Result<ZipArchive<fs::File>> {
+    let mut archive = tempfile::tempfile()?;
+    let size = io::copy(&mut reply.take(limit + 1), &mut archive)?;
+    ensure!(size <= limit, "site archive too large");
+    archive.rewind()?;
+    let zip = ZipArchive::new(archive)?;
+    ensure!(zip.len() <= MAX_ENTRIES, "too many files in site archive");
+    Ok(zip)
+}
 
 pub(super) fn open_root(path: &Path) -> Result<Dir> {
     fs::create_dir_all(path)?;
@@ -94,7 +112,8 @@ impl Client {
             );
             request = request.query(&[("v", version)]);
         }
-        let mut zip = ZipArchive::new(Cursor::new(bytes(request)?))?;
+        let mut zip = download_zip(checked_response(request)?, MAX_ARCHIVE)?;
+        let mut expanded = 0;
         let root = open_root(dir)?;
         for index in 0..zip.len() {
             let mut file = zip.by_index(index)?;
@@ -104,9 +123,14 @@ impl Client {
             }
             let mut buf = Vec::new();
             Read::by_ref(&mut file)
-                .take((64 << 20) + 1)
+                .take(MAX_ENTRY + 1)
                 .read_to_end(&mut buf)?;
-            ensure!(buf.len() <= 64 << 20, "file too large in export: {name:?}");
+            ensure!(
+                buf.len() as u64 <= MAX_ENTRY,
+                "file too large in export: {name:?}"
+            );
+            expanded += buf.len() as u64;
+            ensure!(expanded <= MAX_EXPANDED, "expanded site too large");
             write_file(&root, &name, &buf)?;
         }
         Ok(())
@@ -239,6 +263,105 @@ mod tests {
         assert_eq!(fs::read(dir.join("shared"))?, b"new");
         assert_eq!(fs::read(dir.join("assets/icon"))?, b"safe");
         assert_eq!(fs::read(outside)?, b"unchanged");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+    };
+    use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+    // Serve a response without Content-Length, like the streaming export route.
+    fn download(
+        dir: &Path,
+        status: &'static str,
+        mut body: impl Read + Send + 'static,
+    ) -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let client = Client {
+            http: Http::builder().no_proxy().build()?,
+            url: format!("http://{}", listener.local_addr()?),
+            host: "test".into(),
+            thread: String::new(),
+        };
+        let server = std::thread::spawn(move || -> io::Result<()> {
+            let (mut stream, _) = listener.accept()?;
+            let mut lines = BufReader::new(&stream).lines();
+            assert_eq!(
+                lines.next().unwrap()?,
+                "GET /api/a/demo/site.zip?v=7 HTTP/1.1"
+            );
+            for line in lines {
+                if line?.is_empty() {
+                    break;
+                }
+            }
+            write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\n\r\n")?;
+            io::copy(&mut body, &mut stream)?;
+            Ok(())
+        });
+        let result = client.export_zip("demo", dir, "7");
+        server.join().unwrap()?;
+        result
+    }
+
+    #[test]
+    fn oversized_download_stops_at_first_excess_byte() {
+        let mut body = io::repeat(0).take(1000);
+        let error = download_zip(&mut body, 100).unwrap_err();
+        assert_eq!(error.to_string(), "site archive too large");
+        assert_eq!(body.limit(), 899);
+    }
+
+    #[test]
+    fn rejects_too_many_entries_before_extraction() -> Result<()> {
+        let mut zip = ZipWriter::new(tempfile::tempfile()?);
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        for i in 0..=MAX_ENTRIES {
+            zip.start_file(i.to_string(), options)?;
+        }
+        let mut body = zip.finish()?;
+        body.rewind()?;
+        let error = download_zip(body, MAX_ARCHIVE).unwrap_err();
+        assert_eq!(error.to_string(), "too many files in site archive");
+        Ok(())
+    }
+
+    #[test]
+    fn site_download_recovers_and_extracts_more_than_64_mib() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("site");
+        let error =
+            download(&dir, "404 Not Found", &br#"{"error":"unknown site"}"#[..]).unwrap_err();
+        assert_eq!(error.to_string(), "unknown site (HTTP 404)");
+        assert!(!dir.exists());
+        assert!(download(&dir, "200 OK", &b"truncated archive"[..]).is_err());
+        assert!(!dir.exists());
+
+        let mut zip = ZipWriter::new(tempfile::tempfile()?);
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        for i in 0..4 {
+            zip.start_file(format!("assets/{i}"), options)?;
+            io::copy(&mut io::repeat(i).take(16 << 20), &mut zip)?;
+        }
+        zip.start_file("index.html", options)?;
+        zip.write_all(b"complete")?;
+        let mut body = zip.finish()?;
+        assert!(body.metadata()?.len() > 64 << 20);
+        body.rewind()?;
+        download(&dir, "200 OK", body)?;
+        for i in 0..4 {
+            assert_eq!(
+                fs::metadata(dir.join(format!("assets/{i}")))?.len(),
+                16 << 20
+            );
+        }
+        assert_eq!(fs::read(dir.join("index.html"))?, b"complete");
         Ok(())
     }
 }

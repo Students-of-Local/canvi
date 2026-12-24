@@ -293,17 +293,22 @@ impl Client {
     }
 }
 
-fn bytes(request: RequestBuilder) -> Result<Vec<u8>> {
+fn read_reply(reply: reqwest::blocking::Response) -> Result<Vec<u8>> {
     const MAX_REPLY: u64 = 64 << 20;
-    let reply = request.timeout(Duration::from_secs(300)).send()?;
-    let status = reply.status();
     let mut buf = Vec::new();
     reply.take(MAX_REPLY + 1).read_to_end(&mut buf)?;
     ensure!(
         buf.len() as u64 <= MAX_REPLY,
         "the server's answer is larger than anything Canvi sends"
     );
+    Ok(buf)
+}
+
+fn checked_response(request: RequestBuilder) -> Result<reqwest::blocking::Response> {
+    let reply = request.timeout(Duration::from_secs(300)).send()?;
+    let status = reply.status();
     if !status.is_success() {
+        let buf = read_reply(reply)?;
         let body = serde_json::from_slice(&buf)
             .unwrap_or_else(|_| json!({"error": String::from_utf8_lossy(&buf).trim()}));
         return Err(ApiError {
@@ -312,7 +317,11 @@ fn bytes(request: RequestBuilder) -> Result<Vec<u8>> {
         }
         .into());
     }
-    Ok(buf)
+    Ok(reply)
+}
+
+fn bytes(request: RequestBuilder) -> Result<Vec<u8>> {
+    read_reply(checked_response(request)?)
 }
 
 fn response<T: DeserializeOwned>(request: RequestBuilder) -> Result<T> {

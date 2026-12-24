@@ -27,6 +27,8 @@ const MAX_TEXT: usize = 256 << 10;
 pub enum StoreError {
     #[error("not found")]
     NotFound,
+    #[error("insufficient access")]
+    Forbidden,
     #[error("conflict")]
     Conflict(i64),
     #[error("invalid: {0}")]
@@ -135,10 +137,64 @@ pub struct Commit {
     pub put: Files,
     pub rm: Vec<String>,
     pub layer: String,
+    pub title: Option<String>,
+    pub folder: Option<String>,
+    pub copied_from: BTreeSet<String>,
     pub caps: Option<Vec<String>>,
     pub msg: String,
     pub by: String,
     pub actor: BTreeMap<String, String>,
+}
+
+pub const ROLES: [&str; 6] = ["", "view", "comment", "interact", "edit", "owner"];
+
+pub fn role(m: &Meta, login: &str) -> usize {
+    if login == m.owner {
+        return 5;
+    }
+    m.grants
+        .get(login)
+        .and_then(|g| ROLES.iter().position(|r| r == g && !r.is_empty()))
+        .unwrap_or_else(|| usize::from(m.access == "tailnet"))
+}
+
+// A personal collection stays private even from the artifact's owner.
+pub fn doc_rule(path: &str, login: &str) -> (usize, usize) {
+    let mut parts = path.split('/');
+    let collection = parts.next().unwrap_or("");
+    match collection {
+        "users" if parts.next() == Some(login) => (1, 1),
+        "users" => (9, 9),
+        // A differently cased spelling can alias a reserved collection on
+        // a case-insensitive volume. Never let it skip the collection rules.
+        name if ["users", "_comments", "_chats"]
+            .iter()
+            .any(|reserved| name != *reserved && name.eq_ignore_ascii_case(reserved)) =>
+        {
+            (9, 9)
+        }
+        "_comments" if path == "_comments" => (1, 9),
+        "_comments" => (1, 2),
+        name if name.starts_with('_') => (4, 4),
+        _ => (1, 3),
+    }
+}
+
+// Check the live grant while holding the writer lock. Request extraction
+// alone cannot protect a mutation across a slow or interrupted upload.
+fn require(m: &Meta, by: &str, min: usize) -> Result<usize> {
+    match role(m, by) {
+        0 => Err(StoreError::NotFound),
+        rank if rank < min => Err(StoreError::Forbidden),
+        rank => Ok(rank),
+    }
+}
+
+fn check_title(title: &str) -> Result<()> {
+    if title.len() > 64 << 10 {
+        return Err(StoreError::Invalid("title over 64 KiB".into()));
+    }
+    Ok(())
 }
 
 pub fn valid_segment(s: &str) -> bool {
@@ -336,6 +392,7 @@ impl Store {
         if let Some(old) = self.index.read().get(&m.id) {
             return Err(StoreError::Conflict(old.head));
         }
+        check_title(&m.title)?;
         m.created = now();
         m.updated.clone_from(&m.created);
         self.save_meta(&mut log, m, "meta", &m.owner)
@@ -354,16 +411,25 @@ impl Store {
             },
         )
     }
-    pub fn update(&self, id: &str, by: &str, f: impl FnOnce(&mut Meta)) -> Result<Meta> {
+    pub fn update(
+        &self,
+        id: &str,
+        by: &str,
+        owner_only: bool,
+        f: impl FnOnce(&mut Meta),
+    ) -> Result<Meta> {
         let mut log = self.writer.lock();
         let mut m = self.meta(id)?;
+        require(&m, by, if owner_only { 5 } else { 4 })?;
         f(&mut m);
+        check_title(&m.title)?;
         self.save_meta(&mut log, &m, "meta", by)?;
         Ok(m)
     }
     pub fn delete(&self, id: &str, by: &str) -> Result<()> {
         let mut log = self.writer.lock();
         let m = self.meta(id)?;
+        require(&m, by, 5)?;
         fs::remove_dir_all(self.adir(id)?)?;
         self.index.write().remove(id);
         self.emit(
@@ -402,8 +468,19 @@ impl Store {
     pub fn commit(&self, id: &str, c: Commit) -> Result<Version> {
         let mut log = self.writer.lock();
         let mut m = self.meta(id)?;
+        require(&m, &c.by, if c.folder.is_some() { 5 } else { 4 })?;
+        for source in &c.copied_from {
+            require(&self.meta(source)?, &c.by, 1)?;
+        }
         if c.base >= 0 && c.base != m.head {
             return Err(StoreError::Conflict(m.head));
+        }
+        if let Some(title) = c.title {
+            check_title(&title)?;
+            m.title = title;
+        }
+        if let Some(folder) = c.folder {
+            m.folder = folder;
         }
         let mut v = Version {
             n: m.head + 1,
@@ -498,10 +575,10 @@ impl Store {
         ifv: i64,
         merge: bool,
         by: &str,
-        check: impl FnOnce(Option<&Value>, Option<&Value>) -> Result<()>,
+        check: impl FnOnce(usize, Option<&Value>, Option<&Value>) -> Result<()>,
     ) -> Result<Doc> {
         let mut log = self.writer.lock();
-        self.meta(id)?;
+        let rank = require(&self.meta(id)?, by, doc_rule(p, by).1)?;
         let path = self.doc_path(id, p)?;
         let old = match self.get_doc(id, p) {
             Ok(d) => Some(d),
@@ -521,7 +598,7 @@ impl Store {
                 b.entry(k).or_insert_with(|| v.clone());
             }
         }
-        check(prev, data.as_ref())?;
+        check(rank, prev, data.as_ref())?;
         let deleted = data.is_none();
         let doc = Doc {
             id: p.rsplit('/').next().unwrap().into(),

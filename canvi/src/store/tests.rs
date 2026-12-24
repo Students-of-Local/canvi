@@ -45,7 +45,7 @@ fn simultaneous_creates_have_one_winner_and_one_event() {
                         0,
                         false,
                         "me",
-                        |_, _| Ok(()),
+                        |_, _, _| Ok(()),
                     )
                 })
             })
@@ -71,7 +71,7 @@ fn simultaneous_creates_have_one_winner_and_one_event() {
         1,
         true,
         "me",
-        |old, new| {
+        |_, old, new| {
             assert_eq!(old.unwrap()["n"], new.unwrap()["n"]);
             Err(StoreError::Invalid("rejected".into()))
         },
@@ -95,7 +95,7 @@ fn document_cache_stays_private_and_invalidates_on_write() {
                 -1,
                 false,
                 "me",
-                |_, _| Ok(()),
+                |_, _, _| Ok(()),
             )
             .unwrap()
     };
@@ -132,6 +132,7 @@ fn two_versions_share_a_blob_and_reject_untrusted_paths() {
     assert_eq!(blob, store.put_blob(b"content").unwrap());
     assert_eq!(fs::read_dir(dir.path().join("blobs")).unwrap().count(), 1);
     let commit = |base| Commit {
+        by: "me".into(),
         base,
         put: BTreeMap::from([("file.txt".into(), blob.clone())]),
         ..Commit::default()

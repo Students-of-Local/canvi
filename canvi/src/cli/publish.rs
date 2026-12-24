@@ -138,18 +138,6 @@ impl Client {
                 .artifact
                 .meta
                 .id;
-        } else if a.has("title") || a.has("folder") {
-            ensure!(valid_name(&id), "invalid artifact id");
-            let mut change = json!({});
-            for field in ["title", "folder"] {
-                if !a.first(field).is_empty() {
-                    change[field] = json!(a.first(field));
-                }
-            }
-            bytes(
-                self.request(Method::PATCH, &format!("/api/a/{id}"))
-                    .json(&change),
-            )?;
         }
         let mut query = Vec::new();
         for key in ["msg", "rm", "copy", "caps"] {
@@ -171,7 +159,7 @@ impl Client {
             let bytes = fs::read(&path).with_context(|| path.display().to_string())?;
             Ok((dest, bytes))
         });
-        self.commit(&id, base, query, files)
+        self.commit(&id, base, query, files, Some(a))
     }
 
     pub(super) fn restore(&self, id: &str, version: &str) -> Result<()> {
@@ -181,7 +169,7 @@ impl Client {
         );
         let msg = format!("Restored v{version}");
         let query = vec![("from", version), ("force", "1"), ("msg", msg.as_str())];
-        self.commit(id, 0, query, std::iter::empty())
+        self.commit(id, 0, query, std::iter::empty(), None)
     }
 
     // Bound memory and upload sizes independently of the size of the folder.
@@ -192,6 +180,7 @@ impl Client {
         mut base: i64,
         mut query: Vec<(&str, &str)>,
         files: impl Iterator<Item = Result<(String, Vec<u8>)>>,
+        mut publish: Option<&Args>,
     ) -> Result<()> {
         ensure!(valid_name(id), "invalid artifact id");
         let mut files = files.peekable();
@@ -211,11 +200,20 @@ impl Client {
                 size += data.len();
                 batch.insert(name, json!({"base64": STANDARD.encode(data)}));
             }
+            let mut body = json!({"files": batch});
+            // Apply metadata once, with the same base check as the first manifest.
+            if let Some(args) = publish.take().filter(|a| !a.first("id").is_empty()) {
+                for key in ["title", "folder"] {
+                    if !args.first(key).is_empty() {
+                        body[key] = json!(args.first(key));
+                    }
+                }
+            }
             let request = self
                 .request(Method::POST, &format!("/api/a/{id}/v"))
                 .query(&query)
                 .query(&[("base", base)])
-                .json(&json!({"files":batch}));
+                .json(&body);
             let out: Published = match response(request) {
                 Ok(published) => published,
                 Err(e) => {
@@ -270,6 +268,7 @@ impl Client {
             head,
             query,
             std::iter::once(Ok((path.to_owned(), updated.into_bytes()))),
+            None,
         )
     }
 

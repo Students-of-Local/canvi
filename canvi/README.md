@@ -170,8 +170,10 @@ in the instructions file the harness reads at the start of each session
 - A person comments in the viewer and presses **Send to agent**.
 - `canvi node` on the machine that published sees the event and runs
   `t3 thread send <thread> -`, so the comment is that thread's next turn. It
-  delivers only to threads its own person published from, tries three times,
-  and marks the thread if T3 could not be reached so it can be sent again.
+  delivers only to threads its own person published from. The node retries
+  failed reads and records the request before starting T3. It retries a
+  failed launch up to twice. If T3 might have received the turn, the node
+  marks it failed. Check the destination thread before sending again.
 - The agent changes the page, replies, resolves. The open page updates itself.
 
 Any other harness works the same way up to the last step: without a T3 thread
@@ -202,6 +204,8 @@ the agent reads comments with `canvi comment ls`.
 - **The only way out of the sandbox** is a message to the viewer, which
   allows only what the version declared (`--caps`), only on that artifact,
   with paths checked, and with the viewer's role enforced again by the server.
+  Restore brings back the selected version's capabilities, including an
+  empty list. An explicit `caps` query on a restore replaces that list.
 - **An editor shows content; it does not run it.** In an artifact made from a
   type, only the type's own script files run. Markup that a co-editor put in
   a document, slide or artboard cannot run script, and a file under
@@ -289,7 +293,7 @@ role. What they found, and what changed:
 | The command line published hidden folders, wrote pulled files outside the target folder, read without bound, printed terminal escapes, and spoke plain http | all five closed |
 | No deadline on uploads, answers cacheable, the shell served once without its policy, broken JSON accepted | deadline and `no-store` added, the stray route removed, bad input refused |
 | CSV export passed formulas through to spreadsheet programs | text that would run is marked as text |
-| A failed delivery to T3 was lost silently | three tries, then the thread says so and can be sent again |
+| A failed delivery to T3 was lost silently | failed sends are visible and an interrupted acknowledgment can resume after restart |
 
 Not tested: browsers other than Chromium, a real `tailscale serve` in front
 (the header rules were tested directly), and exhaustion by flood.
