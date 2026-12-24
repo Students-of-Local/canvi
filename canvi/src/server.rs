@@ -386,8 +386,17 @@ fn show(sv: &Server, m: &Meta, login: &str, with_files: bool) -> Value {
     item
 }
 
-async fn artifact(State(sv): State<App>, a: Access<1>) -> Json<Value> {
-    Json(show(&sv, &a.m, &a.user.login, true))
+async fn artifact(State(sv): State<App>, mut a: Access<1>, uri: Uri) -> ApiResult<Json<Value>> {
+    let query = Params::new(&uri);
+    if query.has("v") {
+        a.m.head = query
+            .get("v")
+            .parse::<i64>()
+            .ok()
+            .filter(|v| (1..=a.m.head).contains(v))
+            .ok_or_else(|| ApiError::bad("invalid version"))?;
+    }
+    Ok(Json(show(&sv, &a.m, &a.user.login, true)))
 }
 
 fn search(st: &Store, m: &Meta, words: &[&str]) -> Option<String> {
@@ -932,6 +941,7 @@ fn doc_rule(path: &str, login: &str) -> (usize, usize) {
         {
             (9, 9)
         }
+        "_comments" if path == "_comments" => (1, 9),
         "_comments" => (1, 2),
         name if name.starts_with('_') => (4, 4),
         _ => (1, 3),

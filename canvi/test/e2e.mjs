@@ -154,6 +154,26 @@ await test('a publish over a version the session has not seen is refused', () =>
   canvi(['publish', file('b.html', '<h1>forced</h1>'), '--id', page, '--force'], { thread: 'thread-b' })
 })
 
+await test('a pinned download lists and writes only the selected version', () => {
+  const id = idOf(canvi(['publish', file('versions.html', 'before'), '--file', 'old.txt=' + file('old.txt', 'original')]))
+  canvi(['publish', file('versions.html', 'after'), '--id', id, '--rm', 'old.txt', '--file', 'new.txt=' + file('new.txt', 'added')])
+  const dir = join(tmp, 'v1')
+  assert.match(canvi(['get', id, '--v', '1']), /version: 1[\s\S]*file: old.txt/)
+  canvi(['get', id, '--v', '1', '--dir', dir])
+  assert.deepEqual(readdirSync(dir).sort(), ['index.html', 'old.txt'])
+  assert.equal(readFileSync(join(dir, 'old.txt'), 'utf8'), 'original')
+  canvi(['get', id, '--v', '3'], { fails: true })
+})
+
+await test('the comment collection root cannot be replaced as a document', async () => {
+  const id = idOf(canvi(['publish', file('comments.html', '<h1>Comments</h1>')]))
+  canvi(['share', id, '--grant', 'guest@test=comment'])
+  for (const method of ['PUT', 'PATCH', 'DELETE']) {
+    const response = await http(method, '/api/a/' + id + '/d/_comments', { headers: { 'X-Dev-User': 'guest@test' }, body: '{}' })
+    assert.equal(response.status, 403)
+  }
+})
+
 await test('invalid restore versions never create a history entry', async () => {
   const id = idOf(canvi(['publish', file('restore.html', '<h1>Keep this</h1>')]))
   const history = () => canvi(['log', id])

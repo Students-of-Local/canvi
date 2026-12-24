@@ -274,11 +274,20 @@ impl Client {
     }
 
     pub(super) fn pull(&self, id: &str, a: &Args) -> Result<()> {
-        let view: View = self.get(&format!("/api/a/{id}"))?;
+        let mut request = self.request(Method::GET, &format!("/api/a/{id}"));
+        if a.has("v") {
+            request = request.query(&[("v", a.first("v"))]);
+        }
+        let view: View = response(request)?;
         let m = view.meta;
         let head = m.head.to_string();
-        let v = a.or("v", &head);
-        if a.first("v").is_empty() {
+        let v = head.as_str();
+        if a.has("v") {
+            ensure!(
+                a.first("v").parse::<i64>().ok() == Some(m.head),
+                "server did not return the requested version"
+            );
+        } else {
             self.remember(id, m.head)?;
         }
         if let Some(path) = a.pos.get(1) {
